@@ -1,0 +1,51 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+// turnip uses only the Android framework (no AndroidX), so it can be compiled
+// against any platform from API 23 up. CI uses 34; pass -Pturnip.compileSdk=23
+// to build against an older local SDK.
+val turnipCompileSdk = (findProperty("turnip.compileSdk") as String?)?.toInt() ?: 34
+
+android {
+    namespace = "app.turnip"
+    compileSdk = turnipCompileSdk
+
+    defaultConfig {
+        applicationId = "app.turnip"
+        minSdk = 23
+        targetSdk = 34
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    // A shared debug key (not a secret) so every build of turnip can install over the last one.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    sourceSets["main"].java.srcDirs("src/main/kotlin")
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}

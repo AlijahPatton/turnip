@@ -1,4 +1,5 @@
 // End-to-end check: starts the server on a temp folder, then drives two users through it.
+// node test.js checks the Node server. WRANGLER=/path/to/wrangler node test.js checks the Cloudflare Worker locally.
 'use strict';
 const { spawn } = require('child_process');
 const os = require('os'), fs = require('fs'), path = require('path');
@@ -34,9 +35,24 @@ function client() {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+function start() {
+  const w = process.env.WRANGLER;
+  const p = w
+    ? spawn(w, ['dev', '--port', String(PORT), '--ip', '127.0.0.1', '--persist-to', DATA, '--log-level', 'warn', '--show-interactive-dev-session=false'], { cwd: __dirname, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'inherit'] })
+    : spawn(process.execPath, [path.join(__dirname, 'server.js')], { env: { ...process.env, PORT, DATA_DIR: DATA, DATABASE_URL: '' }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const ready = w ? () => fetch(`http://127.0.0.1:${PORT}/health`).then(r => r.ok, () => false) : null;
+  return new Promise(r => {
+    if (!w) { p.stdout.on('data', d => { if (/on :/.test(d)) r(p); }); return; }
+    p.stdout.on('data', () => {});
+    const t = setInterval(async () => { if (await ready()) { clearInterval(t); r(p); } }, 500);
+  });
+}
+function stop(p) {
+  return new Promise(r => { p.on('exit', r); try { process.env.WRANGLER ? process.kill(-p.pid, 'SIGTERM') : p.kill('SIGTERM'); } catch (_) { r(); } });
+}
+
 (async () => {
-  const srv = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env: { ...process.env, PORT, DATA_DIR: DATA, DATABASE_URL: '' }, stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise(r => srv.stdout.on('data', d => { if (/on :/.test(d)) r(); }));
+  const srv = await start();
   let ok = 0; const step = (name) => { ok++; console.log('  ok', name); };
   try {
     const a = client(), b = client(); await a.open(); await b.open();
@@ -57,6 +73,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await a.call('dm_send', { to: 'bob', text: 'yo wsp', nonce: 'n1' });
     const dm = await b.next(e => e.ev === 'dm' && e.with === 'alice'); assert.strictEqual(dm.msg.text, 'yo wsp'); step('dm delivered live');
     const hist = await b.call('dm_history', { with: 'alice' }); assert.strictEqual(hist.msgs.length, 1); step('dm history');
+    await a.call('dm_send', { to: 'bob', img: 'aGVsbG8gdHVybmlw' });
+    const pic = await b.next(e => e.ev === 'dm' && e.msg.img); assert.strictEqual(pic.msg.img, 'aGVsbG8gdHVybmlw');
+    const h2 = await b.call('dm_history', { with: 'alice' }); assert.strictEqual(h2.msgs[1].img, 'aGVsbG8gdHVybmlw'); step('picture sent and kept');
     await b.call('typing', { to: 'alice' }); await a.next(e => e.ev === 'typing' && e.u === 'bob'); step('typing indicator');
 
     // bot
@@ -100,13 +119,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await assert.rejects(d.call('resume', { token: sa.token }), /expired/); step('old sessions end after recovery');
 
     // restart keeps data
-    srv.kill('SIGTERM'); await new Promise(r => srv.on('exit', r));
-    const srv2 = spawn(process.execPath, [path.join(__dirname, 'server.js')], { env: { ...process.env, PORT, DATA_DIR: DATA, DATABASE_URL: '' }, stdio: ['ignore', 'pipe', 'inherit'] });
-    await new Promise(r => srv2.stdout.on('data', x => { if (/on :/.test(x)) r(); }));
+    for (const x of [a, b, c, d]) x.ws.close();
+    await stop(srv);
+    const srv2 = await start();
     const e = client(); await e.open();
     const r2 = await e.call('resume', { token: rc.token }); assert.strictEqual(r2.me.u, 'alice');
-    const sy = await e.call('sync'); assert.strictEqual(sy.servers.length, 1); assert(sy.dms.some(x => x.with === 'bob')); step('data kept across a restart');
-    srv2.kill('SIGTERM');
+    const sy = await e.call('sync'); assert.strictEqual(sy.servers.length, 1); assert(sy.dms.some(x => x.with === 'bob' && x.last.img === true)); step('data kept across a restart');
+    const h3 = await e.call('dm_history', { with: 'bob' }); assert.strictEqual(h3.msgs[1].img, 'aGVsbG8gdHVybmlw'); step('picture kept across a restart');
+    e.ws.close(); await stop(srv2);
     console.log(`all ${ok} checks passed`); process.exit(0);
-  } catch (err) { console.error('FAILED:', err); srv.kill(); process.exit(1); }
+  } catch (err) { console.error('FAILED:', err); try { process.env.WRANGLER ? process.kill(-srv.pid) : srv.kill(); } catch (_) {} process.exit(1); }
 })();

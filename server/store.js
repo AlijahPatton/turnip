@@ -9,12 +9,13 @@ class FileStore {
   async loadAll() {
     const out = new Map();
     for (const f of fs.readdirSync(this.dir)) {
-      if (!f.endsWith('.json')) continue;
+      if (!f.endsWith('.json') || f.startsWith('img%3A')) continue;
       try { out.set(decodeURIComponent(f.slice(0, -5)), JSON.parse(fs.readFileSync(path.join(this.dir, f), 'utf8'))); }
       catch (e) { console.error('skip bad file', f, e.message); }
     }
     return out;
   }
+  async get(k) { try { return JSON.parse(fs.readFileSync(this.file(k), 'utf8')); } catch (_) { return null; } }
   async put(k, v) { const f = this.file(k); fs.writeFileSync(f + '.tmp', JSON.stringify(v)); fs.renameSync(f + '.tmp', f); }
   async del(k) { try { fs.unlinkSync(this.file(k)); } catch (_) {} }
 }
@@ -27,9 +28,10 @@ class PgStore {
   }
   async loadAll() {
     await this.pool.query('CREATE TABLE IF NOT EXISTS turnip_kv (k text PRIMARY KEY, v jsonb NOT NULL)');
-    const r = await this.pool.query('SELECT k, v FROM turnip_kv');
+    const r = await this.pool.query("SELECT k, v FROM turnip_kv WHERE k NOT LIKE 'img:%'");
     return new Map(r.rows.map(x => [x.k, x.v]));
   }
+  async get(k) { const r = await this.pool.query('SELECT v FROM turnip_kv WHERE k = $1', [k]); return r.rows[0] ? r.rows[0].v : null; }
   async put(k, v) {
     await this.pool.query('INSERT INTO turnip_kv (k, v) VALUES ($1, $2) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v', [k, JSON.stringify(v)]);
   }
@@ -45,7 +47,8 @@ class Store {
     this.timer = null;
   }
   async loadAll() { return this.backend.loadAll(); }
-  mark(k, getter) { this.dirty.set(k, getter); this.schedule(); }
+  save(k, getter) { this.dirty.set(k, getter); this.schedule(); }
+  async get(k) { if (this.dirty.has(k)) { const g = this.dirty.get(k); return g ? g() : null; } return this.backend.get(k); }
   remove(k) { this.dirty.set(k, null); this.schedule(); }
   schedule() { if (!this.timer) this.timer = setTimeout(() => this.flush(), 800); }
   async flush() {

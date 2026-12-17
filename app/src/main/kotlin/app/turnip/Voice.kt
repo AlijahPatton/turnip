@@ -19,11 +19,13 @@ import kotlin.math.abs
 
 /**
  * Voice chat: 16 kHz mono, 20 ms frames, mu-law (320 bytes a frame) over the same socket as chat.
- * The server passes each frame to everyone else in the channel. Works while the app is open.
+ * Up to 3 frames go in one message (60 ms) to keep the server's message count low.
+ * The server passes each message to everyone else in the channel. Works while the app is open.
  */
 object Voice {
     private const val RATE = 16000
     private const val FRAME = 320 // samples per 20 ms
+    private const val BATCH = 3 // frames per message
 
     var channelId: String? = null; private set
     var serverId: String? = null; private set
@@ -119,11 +121,13 @@ object Voice {
     }
 
     private fun onFrame(name: String, data: ByteArray) {
-        if (deafened || !running || data.size != FRAME) return
-        val pcm = ShortArray(FRAME) { ulawDecode(data[it]) }
-        if (level(pcm) > 600) speakingAt[name] = System.currentTimeMillis()
+        if (deafened || !running || data.isEmpty() || data.size % FRAME != 0 || data.size > FRAME * BATCH) return
         val q = queues.getOrPut(name) { ConcurrentLinkedQueue() }
-        q.add(pcm)
+        for (f in 0 until data.size / FRAME) {
+            val pcm = ShortArray(FRAME) { ulawDecode(data[f * FRAME + it]) }
+            if (level(pcm) > 600) speakingAt[name] = System.currentTimeMillis()
+            q.add(pcm)
+        }
         while (q.size > 12) q.poll() // keep delay under about a quarter second
     }
 
@@ -140,7 +144,8 @@ object Voice {
             if (agc && AutomaticGainControl.isAvailable()) AutomaticGainControl.create(rec.audioSessionId)?.let { it.enabled = true; fx.add(it) }
         } catch (_: Exception) {}
         val buf = ShortArray(FRAME)
-        val out = ByteArray(FRAME)
+        val out = ByteArray(FRAME * BATCH)
+        var n = 0
         try {
             rec.startRecording()
             while (running) {
@@ -149,9 +154,13 @@ object Voice {
                 if (got < FRAME) continue
                 val lv = level(buf)
                 if (!muted && lv > 600) speakingAt["me"] = System.currentTimeMillis()
-                if (muted || lv < 120) continue // skip silence to save data
-                for (i in 0 until FRAME) out[i] = ulawEncode(buf[i])
-                Net.sendAudio(out.copyOf())
+                if (muted || lv < 120) { // skip silence to save data, sending what's waiting first
+                    if (n > 0) { Net.sendAudio(out.copyOf(n * FRAME)); n = 0 }
+                    continue
+                }
+                for (i in 0 until FRAME) out[n * FRAME + i] = ulawEncode(buf[i])
+                n++
+                if (n == BATCH) { Net.sendAudio(out.copyOf()); n = 0 }
             }
         } catch (_: Exception) {
         } finally {

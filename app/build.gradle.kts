@@ -16,8 +16,11 @@ android {
         applicationId = "app.turnip"
         minSdk = 23
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
+        // The GitHub build sets TURNIP_SERVER to the Cloudflare address so the app connects on its own.
+        val server = (System.getenv("TURNIP_SERVER") ?: "").filter { it.isLetterOrDigit() || it in ":/.-_" }
+        buildConfigField("String", "DEFAULT_SERVER", "\"$server\"")
     }
 
     // A shared debug key (not a secret) so every build of turnip can install over the last one.

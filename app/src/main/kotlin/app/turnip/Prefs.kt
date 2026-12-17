@@ -63,8 +63,8 @@ class Prefs private constructor(ctx: Context) {
     val keepScreenOn get() = b("keep_screen_on", true)
 
     companion object {
-        /** Filled in once the turnip server has an address; until then the app asks for one. */
-        const val DEFAULT_SERVER = ""
+        /** The turnip server on Cloudflare, filled in by the GitHub build once it's online. Empty means the app asks for one. */
+        val DEFAULT_SERVER: String = BuildConfig.DEFAULT_SERVER
         @Volatile private var inst: Prefs? = null
         fun get(ctx: Context): Prefs = inst ?: synchronized(this) { inst ?: Prefs(ctx).also { inst = it } }
     }

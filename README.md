@@ -20,16 +20,16 @@ Icons: Material Symbols Rounded, under the Apache License 2.0. See `licenses/`.
 
 ## The server
 
-`server/` is a Node.js WebSocket server (`/ws`). It keeps data in Postgres when `DATABASE_URL` is set, otherwise in a JSON file under `server/data/`.
+`server/` holds the chat server. `core.js` is the chat logic, shared by two ways to run it:
 
-    cd server
-    npm install
-    node server.js        # listens on $PORT, default 8080
-    node test.js          # end-to-end checks
+- **Cloudflare (what turnip uses):** `worker.js` runs it as a Cloudflare Worker on the free plan. One Durable Object keeps every connection and stores accounts, servers and messages in its own SQLite storage. The **deploy turnip server** workflow puts it online at `https://turnip-server.<your-name>.workers.dev` on every push to `server/`, once the repo has the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` Actions secrets. The APK build then fills that address into the app.
+- **Node.js:** `node server.js` for testing on a computer (data in `server/data/`, or Postgres with `DATABASE_URL`).
 
-`render.yaml` describes a free Render web service for it. Use a free Postgres (for example Neon) through `DATABASE_URL` so accounts survive restarts.
+Checks: `node test.js` tests the Node version. `WRANGLER=node_modules/.bin/wrangler node test.js` tests the Cloudflare version locally.
 
-In the app, set the server address on the welcome screen (the server button) or in Settings > connection.
+The free plan allows about 100,000 requests a day. Chat uses very little of that. Voice is the heavy part: each person talking sends about 17 messages a second, and Cloudflare counts 20 of them as one request, so a day allows roughly 30 hours of talking in total across everyone (silence isn't sent).
+
+You can also type any server address in the app: the server button on the welcome screen, or Settings > connection.
 
 ## Build
 

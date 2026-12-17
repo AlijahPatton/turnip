@@ -17,6 +17,23 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Find the turnip server address
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "No Cloudflare secrets yet, so the app will ask for a server address."; exit 0
+          fi
+          sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty') || true
+          if [ -n "$sub" ]; then
+            echo "TURNIP_SERVER=https://turnip-server.$sub.workers.dev" >> "$GITHUB_ENV"
+            echo "The app will connect to https://turnip-server.$sub.workers.dev"
+          else
+            echo "::warning::Couldn't read the workers.dev name, so the app will ask for a server address."
+          fi
+
       - name: Build debug APK
         run: |
           chmod +x gradlew

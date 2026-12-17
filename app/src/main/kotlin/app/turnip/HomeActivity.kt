@@ -106,7 +106,7 @@ class HomeActivity : BaseActivity() {
         rail.addView(View(this).apply { setBackgroundColor(Palette.DIVIDER) }, lp(dp(32), dp(2)).margins(b = dp(8)))
         for (s in State.servers.values) {
             val v = ServerIconView(this).apply {
-                server = s; this.selected = this@HomeActivity.selected == s.id
+                server = s; picked = this@HomeActivity.selected == s.id
                 unread = s.channels.any { (State.unread["ch:${it.id}"] ?: 0) > 0 }
             }
             railItem(v, s.name) { selected = s.id; refresh() }

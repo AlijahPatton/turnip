@@ -183,7 +183,7 @@ class AvatarView(ctx: Context) : View(ctx) {
 /** A server's round icon: its picture, or its first letters on its colour. */
 class ServerIconView(ctx: Context) : View(ctx) {
     var server: Server? = null; set(v) { field = v; invalidate() }
-    var selected = false; set(v) { field = v; invalidate() }
+    var picked = false; set(v) { field = v; invalidate() }
     var unread = false; set(v) { field = v; invalidate() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Fonts.bold(ctx); textAlign = Paint.Align.CENTER }
@@ -193,7 +193,7 @@ class ServerIconView(ctx: Context) : View(ctx) {
         val size = min(width, height).toFloat()
         val pad = size * 0.08f
         val r = RectF(pad, pad, size - pad, size - pad)
-        val rad = if (selected) r.width() * 0.3f else r.width() / 2f
+        val rad = if (picked) r.width() * 0.3f else r.width() / 2f
         val bmp = Avatars.bitmap(s.icon)
         if (bmp != null) {
             val sh = BitmapShader(bmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -210,9 +210,9 @@ class ServerIconView(ctx: Context) : View(ctx) {
             val fm = textPaint.fontMetrics
             canvas.drawText(initials, r.centerX(), r.centerY() - (fm.ascent + fm.descent) / 2f, textPaint)
         }
-        if (selected || unread) {
+        if (picked || unread) {
             paint.color = Palette.WHITE
-            val h = if (selected) size * 0.5f else size * 0.16f
+            val h = if (picked) size * 0.5f else size * 0.16f
             canvas.drawRoundRect(RectF(-size * 0.06f, size / 2 - h / 2, size * 0.04f, size / 2 + h / 2), size * 0.05f, size * 0.05f, paint)
         }
     }

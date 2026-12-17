@@ -9,7 +9,7 @@ class FileStore {
   async loadAll() {
     const out = new Map();
     for (const f of fs.readdirSync(this.dir)) {
-      if (!f.endsWith('.json') || f.startsWith('img%3A')) continue;
+      if (!f.endsWith('.json') || f.startsWith('img%3A') || f.startsWith('asset%3A')) continue;
       try { out.set(decodeURIComponent(f.slice(0, -5)), JSON.parse(fs.readFileSync(path.join(this.dir, f), 'utf8'))); }
       catch (e) { console.error('skip bad file', f, e.message); }
     }
@@ -28,7 +28,7 @@ class PgStore {
   }
   async loadAll() {
     await this.pool.query('CREATE TABLE IF NOT EXISTS turnip_kv (k text PRIMARY KEY, v jsonb NOT NULL)');
-    const r = await this.pool.query("SELECT k, v FROM turnip_kv WHERE k NOT LIKE 'img:%'");
+    const r = await this.pool.query("SELECT k, v FROM turnip_kv WHERE k NOT LIKE 'img:%' AND k NOT LIKE 'asset:%'");
     return new Map(r.rows.map(x => [x.k, x.v]));
   }
   async get(k) { const r = await this.pool.query('SELECT v FROM turnip_kv WHERE k = $1', [k]); return r.rows[0] ? r.rows[0].v : null; }

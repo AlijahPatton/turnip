@@ -10,12 +10,22 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === '/ws') {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('expected a websocket', { status: 426 });
-      return env.HUB.get(env.HUB.idFromName('main')).fetch(request);
+      // The hub only gets a short hash of the caller's address, used for per-address limits. It is never logged or stored.
+      const ip = request.headers.get('CF-Connecting-IP') || '';
+      const tag = ip ? await hashIp(ip) : '';
+      const fwd = new Request(request, { headers: new Headers(request.headers) });
+      fwd.headers.set('x-turnip-ip', tag);
+      return env.HUB.get(env.HUB.idFromName('main')).fetch(fwd);
     }
-    if (url.pathname === '/' || url.pathname === '/health') return new Response('turnip server ' + VERSION + ' ok\n');
+    if (url.pathname === '/' || url.pathname === '/health') return new Response('turnip server ' + VERSION + ' ok\n', { headers: { 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' } });
     return new Response('not found', { status: 404 });
   },
 };
+
+async function hashIp(ip) {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('turnip|' + ip));
+  return [...new Uint8Array(d).slice(0, 8)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 export class Hub extends DurableObject {
   constructor(ctx, env) {
@@ -30,7 +40,7 @@ export class Hub extends DurableObject {
     });
     ctx.blockConcurrencyWhile(async () => {
       const all = [];
-      for (const prefix of ['user:', 'server:', 'conv:']) for (const e of await storage.list({ prefix })) all.push(e);
+      for (const prefix of ['user:', 'server:', 'conv:', 'meta:']) for (const e of await storage.list({ prefix })) all.push(e);
       this.hub.load(all);
       // Connections that stayed open while the hub slept come back with what they had saved.
       for (const ws of ctx.getWebSockets()) {
@@ -42,10 +52,10 @@ export class Hub extends DurableObject {
 
   conn(ws, saved) {
     const c = {
-      user: saved.user || null, voice: saved.voice || null, deaf: !!saved.deaf,
+      user: saved.user || null, voice: saved.voice || null, deaf: !!saved.deaf, ip: saved.ip || '',
       send: (d) => ws.send(d),
       close: (code, reason) => { try { ws.close(code, reason); } catch (_) {} },
-      persist: () => { try { ws.serializeAttachment({ user: c.user, voice: c.voice, deaf: c.deaf }); } catch (_) {} },
+      persist: () => { try { ws.serializeAttachment({ user: c.user, voice: c.voice, deaf: c.deaf, ip: c.ip }); } catch (_) {} },
     };
     this.conns.set(ws, c);
     return c;
@@ -55,7 +65,7 @@ export class Hub extends DurableObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     this.ctx.acceptWebSocket(server);
-    const c = this.conn(server, {});
+    const c = this.conn(server, { ip: request.headers.get('x-turnip-ip') || '' });
     c.persist();
     this.hub.open(c);
     return new Response(null, { status: 101, webSocket: client });

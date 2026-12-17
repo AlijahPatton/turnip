@@ -15,14 +15,19 @@ ws.on('message', (d) => {
     console.error('unexpected answer', JSON.stringify(m)); process.exit(1);
   }
 });
-// Reports whether the app owner's username already has an account.
+// Checks that the server refuses requests from someone who hasn't signed in.
 function ws2check() {
   const w = new WebSocket(base + '/ws');
+  const t = setTimeout(() => { console.error('no answer to the sign-in check'); process.exit(1); }, 15000);
   w.on('message', (d) => {
     const m = JSON.parse(d.toString());
-    if (m.ev === 'hello') w.send(JSON.stringify({ id: 1, t: 'check_username', p: { username: 'alijahpatton' } }));
-    if (m.re === 1) { console.log('owner username has an account:', m.ok && m.d.taken === true); w.close(); process.exit(0); }
+    if (m.ev === 'hello') w.send(JSON.stringify({ id: 1, t: 'sync', p: {} }));
+    if (m.re === 1) {
+      clearTimeout(t); w.close();
+      if (!m.ok && m.err === 'not signed in') { console.log('signed-out requests are refused'); process.exit(0); }
+      console.error('signed-out request was not refused', JSON.stringify(m)); process.exit(1);
+    }
   });
-  w.on('error', () => process.exit(0));
+  w.on('error', (e) => { console.error('websocket error:', e.message); process.exit(1); });
 }
 ws.on('error', (e) => { console.error('websocket error:', e.message); process.exit(1); });

@@ -57,6 +57,11 @@ function stop(p) {
   try {
     const a = client(), b = client(); await a.open(); await b.open();
     const ka = key(), kb = key();
+    await assert.rejects(a.call('sync'), /not signed in/); step('signed-out requests refused');
+    await assert.rejects(a.call('signup', { username: 'alijahpatton', key: ka }), /taken/);
+    await assert.rejects(a.call('signup', { username: 'admin', key: ka }), /taken/);
+    await assert.rejects(a.call('signup', { username: '__proto__', key: ka }), /taken|characters/); step('owner and reserved names can\'t be signed up');
+    await assert.rejects(a.call('nope_not_real'), /unknown/); await assert.rejects(a.call('constructor'), /unknown/); step('unknown requests refused');
     assert.deepStrictEqual(await a.call('check_username', { username: 'alice' }), { valid: true, taken: false });
     const sa = await a.call('signup', { username: 'alice', key: ka, displayName: 'Alice' }); assert(sa.token); step('signup');
     await assert.rejects(b.call('signup', { username: 'alice', key: kb }), /taken/); step('taken username refused');
@@ -90,9 +95,48 @@ function stop(p) {
     await b.call('ch_send', { cid: general.id, text: '@everyone just testing this out lol' });
     const cm = await a.next(e => e.ev === 'ch_msg' && e.msg.from === 'bob'); assert(/testing/.test(cm.msg.text)); step('channel message');
     const ch = await a.call('ch_history', { cid: general.id }); assert(ch.msgs.length >= 2); step('channel history');
-    await assert.rejects(b.call('channel_create', { id: server.id, name: 'nope' }), /owner/); step('only owner edits server');
+    await assert.rejects(b.call('channel_create', { id: server.id, name: 'nope' }), /permission/); step('members without a role can\'t edit the server');
     await a.call('channel_create', { id: server.id, name: 'Memes Here' });
     const sv = await b.next(e => e.ev === 'server' && e.server.channels.some(c => c.name === 'memes-here')); step('new channel pushed to members');
+
+    // looks: every new server gets a random theme and pattern; profiles start grey (no theme)
+    assert(Array.isArray(server.theme) && server.theme.length === 2 && server.pattern); step('new server has its own random look');
+    assert.strictEqual(sa.me.theme, null); step('profiles start with the default grey look');
+    await a.call('profile', { banner: 'YmFubmVyIHBpY3R1cmU=', theme: ['#F2C400', '#1A1A1A'], pronouns: 'she/her', pattern: 'stars' });
+    const pb = await b.next(e => e.ev === 'profile' && e.user.u === 'alice' && e.user.banner);
+    assert.strictEqual(pb.user.pronouns, 'she/her'); assert.deepStrictEqual(pb.user.theme, ['#F2C400', '#1A1A1A']);
+    assert.strictEqual((await b.call('asset', { id: pb.user.banner })).data, 'YmFubmVyIHBpY3R1cmU='); step('profile banner and theme');
+    await assert.rejects(a.call('profile', { theme: ['red', 'blue'] }), /bad theme/); step('bad colors refused');
+    await assert.rejects(b.call('asset', { id: 'made-up-id' }), /no such/); step('unknown pictures refused');
+
+    // roles and permissions, checked on the server
+    await assert.rejects(b.call('role_save', { id: server.id, name: 'mods', perms: ['administrator'] }), /permission/);
+    const { role } = await a.call('role_save', { id: server.id, name: 'mods', color: '#22C55E', perms: ['manage_channels', 'manage_messages', 'manage_emojis', 'manage_roles', 'kick'] });
+    await a.call('member_roles', { id: server.id, u: 'bob', roles: [role.id] });
+    await b.next(e => e.ev === 'server' && e.server.perms.includes('manage_channels'));
+    await b.call('channel_create', { id: server.id, name: 'bob made this' }); step('role gives permissions');
+    await assert.rejects(b.call('member_kick', { id: server.id, u: 'alice' }), /higher/); step('can\'t act on the owner');
+    await assert.rejects(b.call('role_save', { id: server.id, name: 'boss', perms: ['ban'] }), /permission you don't have/); step('can\'t hand out permissions you lack');
+    await assert.rejects(b.call('member_roles', { id: server.id, u: 'bob', roles: [] }), /below your own/); step('can\'t change your own top role');
+    const { id: emo } = await b.call('emoji_add', { id: server.id, name: 'turnip_wave', img: 'ZW1vamkgcGljdHVyZQ==' });
+    const { id: stk } = await b.call('emoji_add', { id: server.id, name: 'big_wave', img: 'c3RpY2tlciBwaWN0dXJl', sticker: true });
+    await a.call('ch_send', { cid: general.id, sticker: stk });
+    const sm = await b.next(e => e.ev === 'ch_msg' && e.msg.sticker); assert.strictEqual(sm.msg.sticker.name, 'big_wave');
+    assert.strictEqual((await a.call('asset', { id: emo })).data, 'ZW1vamkgcGljdHVyZQ=='); step('custom emojis and stickers');
+    await a.call('ch_send', { cid: general.id, text: '@everyone owner ping' });
+    const ping = await b.next(e => e.ev === 'ch_msg' && /owner ping/.test(e.msg.text)); assert(/^@everyone/.test(ping.msg.text));
+    await a.call('server_update', { id: server.id, filter: ['badword'] });
+    await assert.rejects(b.call('ch_send', { cid: general.id, text: 'a BadWord here' }), /blocks/); step('blocked words');
+    await a.call('member_timeout', { id: server.id, u: 'bob', minutes: 5 });
+    await assert.rejects(b.call('ch_send', { cid: general.id, text: 'hello?' }), /timed out/);
+    await a.call('member_timeout', { id: server.id, u: 'bob', minutes: 0 }); step('timeouts');
+
+    // public listing rules
+    await a.call('server_update', { id: server.id, desc: 'a cozy place to hang out', rules: 'be nice', verification: 'low', icon: 'aWNvbg==' });
+    await assert.rejects(a.call('server_update', { id: server.id, isPublic: true }), /5 members.*week old/); step('public needs 5 members and a week');
+    await assert.rejects(a.call('server_join', { id: server.id }), /doesn't work/); step('private servers can\'t be joined from explore');
+    assert.strictEqual((await b.call('explore')).servers.length, 0); step('explore only lists servers that meet the rules');
+    await assert.rejects(a.call('owner_stats'), /owner/); await assert.rejects(b.call('owner_announce', { title: 'x', text: 'y' }), /owner/); step('owner tools refused for everyone else');
 
     // voice relay
     const vc = server.channels.find(c => c.kind === 'voice');

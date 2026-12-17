@@ -14,8 +14,10 @@ const server = http.createServer((req, res) => {
   res.writeHead(404); res.end();
 });
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 * 1024 });
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const addr = String((process.env.TRUST_PROXY && req.headers['x-forwarded-for']) || req.socket.remoteAddress || '').split(',')[0].trim();
   const c = {
+    ip: addr ? require('crypto').createHash('sha256').update('turnip|' + addr).digest('hex').slice(0, 16) : '',
     send: (d) => { if (ws.readyState === 1) ws.send(d); },
     close: (code, reason) => ws.close(code, reason),
     busy: () => ws.bufferedAmount > 256 * 1024,

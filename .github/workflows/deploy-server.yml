@@ -21,6 +21,10 @@ jobs:
         run: |
           if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
+            # hide the server address from every later line of the log, before anything can print it
+            sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty') || true
+            if [ -n "$sub" ]; then echo "::add-mask::$sub"; echo "::add-mask::turnip-server.$sub.workers.dev"; echo "TURNIP_SUB=$sub" >> "$GITHUB_ENV"; fi
           else
             echo "::notice::Skipped: add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID to the repo's Actions secrets to put the server online."
           fi
@@ -41,15 +45,14 @@ jobs:
       - name: Deploy to Cloudflare
         if: steps.secrets.outputs.ready == 'true'
         working-directory: server
-        run: npx --yes wrangler@4 deploy
+        run: |
+          set -o pipefail
+          npx --yes wrangler@4 deploy 2>&1 | grep -v -i "workers.dev"
 
       - name: Check it's online
         if: steps.secrets.outputs.ready == 'true'
         run: |
-          sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
-          echo "::add-mask::$sub"
-          url="https://turnip-server.$sub.workers.dev"
+          url="https://turnip-server.$TURNIP_SUB.workers.dev"
           for i in $(seq 1 12); do
             if curl -fsS "$url/health" >/dev/null; then
               node server/smoke.js "$url" && { echo "::notice::turnip server is online"; exit 0; }

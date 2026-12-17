@@ -33,7 +33,7 @@ You can also type any server address in the app: the server button on the welcom
 
 ## Build
 
-The **build turnip apk** workflow builds `app-debug.apk` under the run's Artifacts.
+The **build turnip apk** workflow builds the APK on every push. When `versionName` in `app/build.gradle.kts` goes up, it also publishes a GitHub release named after the version, with the APK attached and that version's notes from `CHANGELOG.md`.
 Locally, with the Android SDK: `./gradlew assembleDebug`.
 
 Requires JDK 17. minSdk 23 (Android 6.0), targetSdk 34.

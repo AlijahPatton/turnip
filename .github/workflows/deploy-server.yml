@@ -50,7 +50,9 @@ jobs:
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
           url="https://turnip-server.$sub.workers.dev"
           for i in $(seq 1 12); do
-            if curl -fsS "$url/health"; then echo "::notice::turnip server is online at $url"; exit 0; fi
+            if curl -fsS "$url/health"; then
+              node server/smoke.js "$url" && { echo "::notice::turnip server is online at $url"; exit 0; }
+            fi
             sleep 5
           done
           echo "::error::Deployed, but $url/health didn't answer."; exit 1

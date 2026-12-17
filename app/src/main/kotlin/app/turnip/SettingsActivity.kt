@@ -1,111 +1,305 @@
 package app.turnip
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
 
-/** Profile name, security question, log out and delete. */
+/** Every setting, in sections. A section can be opened directly with the "section" extra. */
 class SettingsActivity : BaseActivity() {
+    private lateinit var body: LinearLayout
+    private var section: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val me = store.session ?: run { finish(); return }
-        val acc = store.account(me) ?: run { finish(); return }
-
-        val scroll = ScrollView(this).apply { background = screenBackground(); isFillViewport = true }
-        val col = vertical().apply { setPadding(dp(16), dp(10), dp(16), dp(28)) }
-
-        val header = horizontal()
-        header.addView(IconView(this, IconView.Icon.BACK).apply {
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = pressable(oval(0x00000000))
-            contentDescription = "back"
-            setOnClickListener { finish() }
-        }, lp(dp(44), dp(44)))
-        header.addView(label("settings", 20f, Fonts.bold(this)), lp(WRAP, WRAP).margins(l = dp(6)))
-        col.addView(header, lp())
-
-        // profile
-        val profile = card()
-        val top = horizontal()
-        val avatar = AvatarView(this, acc.displayName)
-        top.addView(avatar, lp(dp(60), dp(60)))
-        val names = vertical()
-        val shownName = label(acc.displayName, 18f, Fonts.semibold(this))
-        names.addView(shownName, lp(WRAP, WRAP))
-        names.addView(label("@$me", 13f, Fonts.mono(this), Palette.TEXT_DIM), lp(WRAP, WRAP).margins(t = dp(2)))
-        top.addView(names, lp(0, WRAP, 1f).margins(l = dp(14)))
-        profile.addView(top, lp())
-        profile.addView(label("display name", 12f, Fonts.medium(this), Palette.TEXT_MUTED), lp().margins(t = dp(18)))
-        val nameField = field("display name").apply { setText(acc.displayName) }
-        profile.addView(nameField, lp().margins(t = dp(6)))
-        val saveName = primaryButton("save name")
-        profile.addView(saveName, lp().margins(t = dp(10)))
-        saveName.setOnClickListener {
-            val n = nameField.text.toString().trim()
-            if (n.isEmpty() || n.length > 32) { toast("use 1 to 32 characters"); return@setOnClickListener }
-            store.setDisplayName(me, n)
-            shownName.text = n
-            avatar.name = n; avatar.invalidate()
-            hideKeyboard(nameField)
-            toast("name saved")
-        }
-        col.addView(profile, lp().margins(t = dp(12)))
-
-        // account
-        val account = card()
-        account.addView(label("security", 16f, Fonts.semibold(this)), lp())
-        val q = store.account(me)?.question
-        account.addView(label(if (q == null) "no security question set." else "your question: $q", 13f, Fonts.regular(this), Palette.TEXT_DIM).apply {
-            setLineSpacing(0f, 1.2f)
-        }, lp().margins(t = dp(6)))
-        val change = secondaryButton(if (q == null) "set security question" else "change security question")
-        account.addView(change, lp().margins(t = dp(12)))
-        change.setOnClickListener {
-            startActivity(Intent(this, SecurityQuestionActivity::class.java)
-                .putExtra(KeyActivity.EXTRA_USER, me).putExtra(SecurityQuestionActivity.EXTRA_CHANGE, true))
-            finish()
-        }
-        val logout = secondaryButton("log out")
-        account.addView(logout, lp().margins(t = dp(10)))
-        logout.setOnClickListener {
-            dialog().setTitle("log out?")
-                .setMessage("you'll need your username and security key to log back in.")
-                .setPositiveButton("log out") { _, _ -> store.session = null; goStart() }
-                .setNegativeButton("cancel", null).show()
-        }
-        val delete = label("delete account from this phone", 14f, Fonts.medium(this), Palette.RED).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(14), 0, dp(4))
-            isClickable = true
-        }
-        account.addView(delete, lp())
-        delete.setOnClickListener {
-            dialog().setTitle("delete @$me?")
-                .setMessage("this deletes the account, friends and messages from this phone. it can't be undone.")
-                .setPositiveButton("delete") { _, _ -> store.deleteAccount(me); goStart() }
-                .setNegativeButton("cancel", null).show()
-        }
-        col.addView(account, lp().margins(t = dp(12)))
-
-        col.addView(View(this), lp(MATCH, 0, 1f))
-        val about = vertical().apply { setGravity(Gravity.CENTER_HORIZONTAL) }
-        about.addView(LogoView(this, 22f), lp(WRAP, WRAP).margins(t = dp(24)))
-        about.addView(label("version " + appVersion() + "\nwe won't ask for your data. so your identification is safe",
-            12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { gravity = Gravity.CENTER; setLineSpacing(0f, 1.3f) },
-            lp().margins(t = dp(10)))
-        col.addView(about, lp())
-
-        scroll.addView(col, LinearLayout.LayoutParams(MATCH, MATCH))
-        setContentView(scroll)
+        if (prefs.token == null) return
+        section = intent.getStringExtra("section")
+        val root = vertical().apply { setBackgroundColor(Palette.BLACK) }
+        root.addView(topBar(section?.let { titleOf(it) } ?: "settings"), lp())
+        body = vertical().apply { setPadding(dp(14), dp(4), dp(14), dp(36)) }
+        root.addView(ScrollView(this).apply { addView(body) }, lp(MATCH, 0, 1f))
+        setContentView(root)
     }
 
-    private fun appVersion(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+    override fun onStart() { super.onStart(); render() }
 
-    private fun goStart() {
-        startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        finish()
+    private val sections = listOf(
+        "account" to Triple(R.drawable.ic_person, "my account", "profile, key, security question, sign out"),
+        "appearance" to Triple(R.drawable.ic_palette, "appearance", "color mode, app icon, theme, text size"),
+        "chat" to Triple(R.drawable.ic_chat, "chat", "sending, typing, pictures, timestamps"),
+        "notifications" to Triple(R.drawable.ic_notifications, "notifications", "what pings you and how"),
+        "privacy" to Triple(R.drawable.ic_shield, "privacy & safety", "status, friend requests, messages, blocked"),
+        "voice" to Triple(R.drawable.ic_headphones, "voice", "mic, speaker, noise and echo"),
+        "connection" to Triple(R.drawable.ic_dns, "connection", "server address and status"),
+        "about" to Triple(R.drawable.ic_info, "about", "version, licenses, terms"),
+    )
+    private fun titleOf(k: String) = sections.firstOrNull { it.first == k }?.second?.second ?: "settings"
+
+    private fun render() {
+        body.removeAllViews()
+        when (section) {
+            null -> main()
+            "account" -> account()
+            "appearance" -> appearance()
+            "chat" -> chat()
+            "notifications" -> notifications()
+            "privacy" -> privacy()
+            "voice" -> voice()
+            "connection" -> connection()
+            "about" -> about()
+        }
+    }
+
+    private fun open(k: String) = startActivity(Intent(this, SettingsActivity::class.java).putExtra("section", k))
+
+    // ---- building blocks ----
+    private fun header(t: String) = body.addView(label(t, 12f, Fonts.bold(this), Palette.TEXT_MUTED), lp().margins(l = dp(4), t = dp(22), b = dp(6)))
+
+    private fun card(): LinearLayout = vertical().apply { background = rounded(Palette.PANEL, dp(14).toFloat()) }.also { body.addView(it, lp()) }
+
+    private fun LinearLayout.item(res: Int?, title: String, sub: String? = null, color: Int = Palette.WHITE, end: View? = null, f: (() -> Unit)? = null): LinearLayout {
+        if (childCount > 0) addView(View(this@SettingsActivity).apply { setBackgroundColor(Palette.DIVIDER) }, lp(MATCH, 1).margins(l = dp(if (res != null) 50 else 14)))
+        val r = horizontal().apply { setPadding(dp(12), dp(if (prefs.compact) 9 else 13), dp(12), dp(if (prefs.compact) 9 else 13)); background = pressable(rounded(0, dp(14).toFloat())); isClickable = f != null; f?.let { g -> setOnClickListener { g() } } }
+        if (res != null) r.addIcon(icon(res, color, 20, 26), 26, r = dp(12))
+        val t = vertical()
+        t.addView(label(title, 15f, Fonts.bold(this@SettingsActivity), color), lp())
+        if (!sub.isNullOrEmpty()) t.addView(label(sub, 12.5f, Fonts.regular(this@SettingsActivity), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.15f) }, lp().margins(t = dp(2)))
+        r.addView(t, lp(0, WRAP, 1f))
+        if (end != null) r.addView(end, lp(WRAP, WRAP).margins(l = dp(8)))
+        else if (f != null) r.addIcon(icon(R.drawable.ic_chevron_right, Palette.TEXT_MUTED, 20, 24), 24)
+        addView(r, lp())
+        return r
+    }
+
+    private fun LinearLayout.toggle(res: Int?, title: String, sub: String?, key: String, def: Boolean, after: ((Boolean) -> Unit)? = null) {
+        val sw = Switch(this@SettingsActivity).apply { isChecked = prefs.bool(key, def); isClickable = false; isFocusable = false }
+        item(res, title, sub, end = sw) { sw.isChecked = !sw.isChecked; prefs.set(key, sw.isChecked); after?.invoke(sw.isChecked) }
+    }
+
+    private fun LinearLayout.choice(res: Int?, title: String, key: String, def: String, options: List<Pair<String, String>>, after: ((String) -> Unit)? = null) {
+        val cur = prefs.str(key, def)
+        val value = label(options.firstOrNull { it.first == cur }?.second ?: cur, 13f, Fonts.regular(this@SettingsActivity), Palette.TEXT_DIM)
+        item(res, title, null, end = value) {
+            dialog().setTitle(title).setSingleChoiceItems(options.map { it.second }.toTypedArray(), options.indexOfFirst { it.first == prefs.str(key, def) }) { d, i ->
+                prefs.set(key, options[i].first); d.dismiss(); after?.invoke(options[i].first); render()
+            }.show()
+        }
+    }
+
+    // ---- pages ----
+    private fun main() {
+        val me = State.me
+        val c = card()
+        val top = horizontal().apply { setPadding(dp(14), dp(14), dp(14), dp(14)); isClickable = true; background = pressable(rounded(0, dp(14).toFloat())); setOnClickListener { startActivity(Intent(this@SettingsActivity, EditProfileActivity::class.java)) } }
+        if (me != null) top.addView(AvatarView(this).apply { user = me; showStatus = true; overrideStatus = State.statusPref }, lp(dp(54), dp(54)))
+        val t = vertical()
+        t.addView(label(me?.name ?: prefs.lastUser, 18f, Fonts.bold(this)), lp())
+        t.addView(label("@${me?.u ?: prefs.lastUser}", 13f, Fonts.mono(this), Palette.TEXT_DIM), lp().margins(t = dp(2)))
+        top.addView(t, lp(0, WRAP, 1f).margins(l = dp(12)))
+        top.addIcon(icon(R.drawable.ic_edit, Palette.WHITE, 20, 28), 28)
+        c.addView(top, lp())
+        header("settings")
+        val list = card()
+        for ((k, v) in sections) list.item(v.first, v.second, v.third) { open(k) }
+        body.addView(label("turnip ${BuildConfig.VERSION_NAME}", 12f, Fonts.mono(this), Palette.TEXT_MUTED).apply { gravity = Gravity.CENTER }, lp().margins(t = dp(22)))
+    }
+
+    private fun account() {
+        header("profile")
+        val p = card()
+        p.item(R.drawable.ic_edit, "edit profile", "display name, bio, colour and picture") { startActivity(Intent(this, EditProfileActivity::class.java)) }
+        p.item(R.drawable.ic_person, "view my profile") { Sheets.profile(this, State.myName) }
+        header("security")
+        val s = card()
+        s.item(R.drawable.ic_help, "security question", if (State.hasQuestion) State.question ?: "set" else "not set · you can't get a new key without it") {
+            startActivity(Intent(this, SecurityQuestionActivity::class.java))
+        }
+        s.item(R.drawable.ic_key, "get a new security key", "your old key stops working right away") {
+            prompt("get a new key", "your current key", message = "type your current key to make a new one.", mono = true, ok = "next") { old ->
+                val nk = Keys.newKey()
+                Net.call("change_key", "oldKey" to old.trim(), "newKey" to nk) { _, err ->
+                    if (err != null) toast(err) else startActivity(Intent(this, KeyActivity::class.java).putExtra(KeyActivity.EXTRA_KEY, nk).putExtra(KeyActivity.EXTRA_NEW, false))
+                }
+            }
+        }
+        header("sign out")
+        val o = card()
+        o.item(R.drawable.ic_logout, "log out", "you'll need your key to log back in") {
+            confirm("log out?", "make sure you still have your security key.", "log out") {
+                Voice.leave()
+                Net.call("logout") { _, _ -> signOutLocal() }
+            }
+        }
+        o.item(R.drawable.ic_logout, "log out everywhere else", "signs out your other phones") {
+            confirm("log out everywhere else?", "your other devices will need your key to sign in again.", "log out others") {
+                Net.call("logout_all") { _, err -> if (err != null) toast(err) else signOutLocal() }
+            }
+        }
+        header("danger zone")
+        card().item(R.drawable.ic_delete, "delete my account", "removes your profile, friends, servers you own and your DMs", color = Palette.RED) {
+            prompt("delete your account?", "your security key", message = "this can't be undone. type your key to confirm.", mono = true, ok = "delete forever") { k ->
+                Net.call("delete_account", "key" to k.trim()) { _, err -> if (err != null) toast(err) else { toast("account deleted"); prefs.lastUser = ""; signOutLocal() } }
+            }
+        }
+    }
+
+    private fun signOutLocal() {
+        prefs.token = null; State.clear(); Net.disconnect(); goWelcome()
+    }
+
+    private fun appearance() {
+        header("color")
+        val c = card()
+        c.toggle(R.drawable.ic_palette, "color mode", "purple and green accents. also switches the app icon to the colored turnip.", "color_mode", false) { on ->
+            IconSwitcher.apply(this, on)
+            toast(if (on) "color mode on. the app icon may take a moment to change." else "color mode off")
+            Palette.apply(this); recreate()
+        }
+        val preview = horizontal().apply { gravity = Gravity.CENTER; setPadding(dp(12), dp(6), dp(12), dp(14)) }
+        for ((res, name) in listOf(R.mipmap.ic_launcher to "white", R.mipmap.ic_launcher_color to "color")) {
+            val on = (name == "color") == prefs.colorMode
+            val v = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(10), dp(8), dp(10), dp(8)); background = rounded(if (on) Palette.PANEL_HI else 0, dp(12).toFloat(), if (on) Palette.ACCENT else 0, if (on) dp(2) else 0) }
+            v.addView(android.widget.ImageView(this).apply { setImageResource(res) }, lp(dp(52), dp(52)))
+            v.addView(label(name, 12f, Fonts.regular(this), Palette.TEXT_DIM), lp(WRAP, WRAP).margins(t = dp(4)))
+            preview.addView(v, lp(WRAP, WRAP).margins(l = dp(8), r = dp(8)))
+        }
+        c.addView(preview, lp())
+        c.choice(R.drawable.ic_dark_mode, "theme", "theme", "dark", listOf("dark" to "dark grey", "black" to "pure black (saves battery)")) { Palette.apply(this); recreate() }
+        header("text and layout")
+        val t = card()
+        t.choice(R.drawable.ic_format_size, "text size", "text_size", "normal", listOf("small" to "small", "normal" to "normal", "large" to "large", "huge" to "huge")) { recreate() }
+        t.toggle(R.drawable.ic_text_fields, "compact mode", "fits more on screen", "compact", false) { recreate() }
+        t.toggle(R.drawable.ic_schedule, "24-hour time", "13:45 instead of 1:45 PM", "time24", false)
+        t.toggle(R.drawable.ic_person, "show profile pictures", null, "show_avatars", true)
+        t.toggle(R.drawable.ic_mood, "round profile pictures", "turn off for rounded squares", "round_avatars", true)
+        t.toggle(R.drawable.ic_visibility_off, "reduce motion", "stops the moving waves and sparkles", "reduce_motion", false)
+    }
+
+    private fun chat() {
+        header("sending")
+        val s = card()
+        s.toggle(R.drawable.ic_keyboard, "enter key sends", "turn off to make new lines with enter", "enter_sends", false)
+        s.toggle(R.drawable.ic_forum, "show when i'm typing", "lets others see \"you're saying something...\"", "send_typing", true)
+        s.toggle(R.drawable.ic_delete, "ask before deleting", null, "confirm_delete", true)
+        header("reading")
+        val r = card()
+        r.toggle(R.drawable.ic_forum, "show when others are typing", null, "show_typing", true)
+        r.toggle(R.drawable.ic_image, "show pictures in chat", "turn off to save data", "show_images", true)
+        r.toggle(R.drawable.ic_edit, "show (edited) on changed messages", null, "show_edited", true)
+    }
+
+    private fun notifications() {
+        header("ping me for")
+        val a = card()
+        a.toggle(R.drawable.ic_chat, "direct messages", null, "notify_dms", true)
+        a.toggle(R.drawable.ic_alternate_email, "mentions in servers", "when someone says @you or @everyone", "notify_mentions", true)
+        a.toggle(R.drawable.ic_forum, "every server message", "can get noisy", "notify_all", false)
+        a.toggle(R.drawable.ic_person_add, "friend requests", null, "notify_requests", true)
+        header("how")
+        val b = card()
+        b.toggle(R.drawable.ic_volume_up, "sound", null, "notify_sound", true)
+        b.toggle(R.drawable.ic_vibration, "vibrate", null, "notify_vibrate", true)
+        b.toggle(R.drawable.ic_visibility_off, "show message text", "turn off to only show who it's from", "notify_preview", true)
+        b.item(R.drawable.ic_settings, "phone notification settings", "allow or block turnip's notifications") {
+            val i = if (android.os.Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))
+            try { startActivity(i) } catch (e: Exception) { toast("couldn't open settings") }
+        }
+        body.addView(label("notifications arrive while turnip is open or running in the background. set your status to do not disturb to mute them.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(10)))
+    }
+
+    private fun privacy() {
+        header("status")
+        val st = card()
+        st.item(R.drawable.ic_person, "my status", HomeActivity.statusWord(if (State.statusPref == "invisible") "offline" else State.statusPref) + if (State.statusPref == "invisible") " (invisible)" else "") { Sheets.status(this) }
+        header("who can reach me")
+        val w = card()
+        w.item(R.drawable.ic_person_add, "friend requests", if (State.privacyRequests == "nobody") "nobody" else "everyone") {
+            val opts = arrayOf("everyone", "nobody")
+            dialog().setTitle("who can send you friend requests?").setSingleChoiceItems(opts, opts.indexOf(State.privacyRequests)) { d, i ->
+                d.dismiss(); Net.call("privacy", "requests" to opts[i]) { r, e -> if (r != null) State.privacyRequests = opts[i]; if (e != null) toast(e); render() }
+            }.show()
+        }
+        w.item(R.drawable.ic_chat, "direct messages", if (State.privacyDms == "everyone") "anyone" else "friends only") {
+            val opts = arrayOf("friends", "everyone"); val names = arrayOf("friends only", "anyone")
+            dialog().setTitle("who can message you?").setSingleChoiceItems(names, opts.indexOf(State.privacyDms)) { d, i ->
+                d.dismiss(); Net.call("privacy", "dms" to opts[i]) { r, e -> if (r != null) State.privacyDms = opts[i]; if (e != null) toast(e); render() }
+            }.show()
+        }
+        header("blocked · ${State.blocked.size}")
+        val b = card()
+        if (State.blocked.isEmpty()) b.item(R.drawable.ic_block, "no one's blocked", "block people from their profile")
+        for (u in State.blocked) b.item(R.drawable.ic_block, State.user(u).name, "@$u", end = label("unblock", 13f, Fonts.bold(this), Palette.ACCENT)) {
+            Net.call("unblock", "username" to u) { r, e -> if (r != null) State.blocked = r.getJSONArray("blocked").strings(); if (e != null) toast(e); render() }
+        }
+        header("on this phone")
+        val p = card()
+        p.item(R.drawable.ic_delete, "clear saved pictures and messages", "frees memory. they load again from the server.") {
+            State.convs.clear(); toast("cleared")
+        }
+    }
+
+    private fun voice() {
+        header("joining")
+        val j = card()
+        j.toggle(R.drawable.ic_mic_off, "join muted", null, "start_muted", false)
+        j.toggle(R.drawable.ic_volume_up, "use speaker", "turn off to use the earpiece", "speakerphone", true)
+        j.toggle(R.drawable.ic_visibility_off, "keep screen on in voice", null, "keep_screen_on", true)
+        header("mic processing")
+        val m = card()
+        m.toggle(R.drawable.ic_mic, "noise suppression", "cuts background noise", "noise_suppression", true)
+        m.toggle(R.drawable.ic_headphones, "echo cancellation", "stops others hearing themselves", "echo_cancel", true)
+        m.toggle(R.drawable.ic_volume_up, "automatic volume", "evens out loud and quiet voices", "auto_gain", true)
+        m.item(R.drawable.ic_mic, "microphone permission", "allow turnip to use the mic") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+        body.addView(label("changes apply the next time you join a voice chat. voice works while turnip is open.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(10)))
+    }
+
+    private fun connection() {
+        header("server")
+        val c = card()
+        val state = when (Net.state) { Net.St.READY -> "connected"; Net.St.OFFLINE -> Net.lastError ?: "offline"; else -> "connecting..." }
+        c.item(R.drawable.ic_dns, "server address", prefs.serverUrl.ifBlank { "not set" }) {
+            prompt("server address", "turnip-server.onrender.com", prefs.serverUrl, message = "changing this signs you out, because accounts live on each server.", ok = "connect") { addr ->
+                if (addr.isBlank() || addr.trim() == prefs.serverUrl) return@prompt
+                toast("checking...")
+                Net.probe(addr) { ok, msg ->
+                    if (!ok) { toast(msg); return@probe }
+                    Voice.leave(); prefs.serverUrl = addr.trim(); prefs.token = null; State.clear(); Net.disconnect(); goWelcome()
+                }
+            }
+        }
+        c.item(R.drawable.ic_bolt, "status", state)
+        c.item(R.drawable.ic_refresh, "reconnect now") { Net.reconnectNow(this); toast("reconnecting..."); body.postDelayed({ render() }, 1500) }
+    }
+
+    private fun about() {
+        val top = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(20), 0, dp(6)) }
+        top.addView(TurnipMark(this), lp(dp(54), dp(60)))
+        top.addView(LogoView(this, 30f), lp(WRAP, WRAP).margins(t = dp(12)))
+        top.addView(label("version ${BuildConfig.VERSION_NAME}", 12f, Fonts.mono(this), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(t = dp(8)))
+        body.addView(top, lp())
+        header("legal")
+        val l = card()
+        l.item(R.drawable.ic_info, "terms of service") { dialog().setTitle("terms of service").setMessage(Legal.TERMS).setPositiveButton("ok", null).show() }
+        l.item(R.drawable.ic_lock, "privacy policy") { dialog().setTitle("privacy policy").setMessage(Legal.PRIVACY).setPositiveButton("ok", null).show() }
+        l.item(R.drawable.ic_text_fields, "open source licenses", "fonts, icons and libraries") {
+            dialog().setTitle("open source licenses").setMessage(
+                "Atkinson Hyperlegible: SIL Open Font License 1.1, Braille Institute of America.\n\n" +
+                "JetBrains Mono: SIL Open Font License 1.1, JetBrains.\n\n" +
+                "Fira Code: SIL Open Font License 1.1, Nikita Prokopov and the Fira Code authors.\n\n" +
+                "Material Symbols (Rounded): Apache License 2.0, Google.\n\n" +
+                "OkHttp and Okio: Apache License 2.0, Square.\n\n" +
+                "the full license texts are in the licenses folder of the source code."
+            ).setPositiveButton("ok", null).show()
+        }
     }
 }

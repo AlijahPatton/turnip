@@ -3,8 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// turnip uses only the Android framework (no AndroidX), so it can be compiled
-// against any platform from API 23 up. CI uses 34; pass -Pturnip.compileSdk=23
+// turnip uses only the Android framework (no AndroidX) plus OkHttp for the server connection.
+// It can be compiled against any platform from API 23 up. CI uses 34; pass -Pturnip.compileSdk=23
 // to build against an older local SDK.
 val turnipCompileSdk = (findProperty("turnip.compileSdk") as String?)?.toInt() ?: 34
 
@@ -16,8 +16,8 @@ android {
         applicationId = "app.turnip"
         minSdk = 23
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     // A shared debug key (not a secret) so every build of turnip can install over the last one.
@@ -43,9 +43,16 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    buildFeatures {
+        buildConfig = true
+    }
     sourceSets["main"].java.srcDirs("src/main/kotlin")
     lint {
         abortOnError = false
         checkReleaseBuilds = false
     }
+}
+
+dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }

@@ -1,184 +1,413 @@
 package app.turnip
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
+import android.text.TextUtils
+import android.util.Base64
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.AbsListView
 import android.widget.BaseAdapter
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.TextView
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
-/** A one-to-one chat. Messages are saved on this phone. */
+/** Page 6 of the design: a DM or a server channel, with mentions, pictures, replies and typing. */
 class ChatActivity : BaseActivity() {
-    private lateinit var me: String
-    private lateinit var friend: String
-    private var isBot = false
-    private var messages: List<Store.Message> = emptyList()
+    private var dmWith: String? = null
+    private var cid: String? = null
+    private lateinit var convId: String
     private lateinit var listView: ListView
-    private val handler = Handler(Looper.getMainLooper())
-    private val adapter = MessageAdapter()
+    private lateinit var input: EditText
+    private lateinit var typingLine: TextView
+    private lateinit var headerTitle: TextView
+    private lateinit var headerSub: TextView
+    private lateinit var replyBar: LinearLayout
+    private lateinit var replyText: TextView
+    private var replyTo: Msg? = null
+    private var editing: Msg? = null
+    private var lastTypingSent = 0L
+    private val adapter = MsgAdapter()
+    private val rows = ArrayList<Msg>()
+    private val onState: (String) -> Unit = { t ->
+        when (t) {
+            "conv:$convId" -> reload(stick = true)
+            "typing:$convId" -> showTyping()
+            "servers", "presence", "rel", "profile" -> { header(); adapter.notifyDataSetChanged() }
+        }
+    }
+    private val tick = object : Runnable { override fun run() { showTyping(); listView.postDelayed(this, 2000) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        me = store.session ?: run { finish(); return }
-        friend = intent.getStringExtra(EXTRA_FRIEND) ?: run { finish(); return }
-        isBot = friend == Store.BOT
-        val f = store.friends(me).firstOrNull { it.username == friend }
+        if (prefs.token == null) return
+        dmWith = intent.getStringExtra("dm"); cid = intent.getStringExtra("cid")
+        convId = if (dmWith != null) Keys.dmConv(State.myName.ifEmpty { prefs.lastUser }, dmWith!!) else "ch:$cid"
 
         val root = vertical().apply { setBackgroundColor(Palette.BLACK) }
+        val top = horizontal().apply { setPadding(dp(4), dp(6), dp(6), dp(6)); setBackgroundColor(Palette.BLACK) }
+        top.addIcon(iconButton(R.drawable.ic_arrow_back, "back") { finish() })
+        val titles = vertical().apply { isClickable = true; setOnClickListener { titleTapped() } }
+        headerTitle = label("", 17f, Fonts.bold(this)).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
+        headerSub = label("", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
+        titles.addView(headerTitle, lp()); titles.addView(headerSub, lp())
+        top.addView(titles, lp(0, WRAP, 1f).margins(l = dp(4)))
+        if (cid != null) {
+            top.addIcon(iconButton(R.drawable.ic_group, "members") { State.serverOfChannel(cid!!)?.let { Sheets.members(this, it) } })
+        } else {
+            top.addIcon(iconButton(R.drawable.ic_person, "profile") { Sheets.profile(this, dmWith!!) })
+        }
+        top.addIcon(iconButton(R.drawable.ic_search, "search") { search() })
+        root.addView(top, lp())
+        root.addView(View(this).apply { setBackgroundColor(Palette.DIVIDER) }, lp(MATCH, dp(1)))
 
-        // header
-        val header = horizontal().apply {
-            setPadding(dp(6), dp(8), dp(14), dp(8))
-            setBackgroundColor(0xFF141414.toInt())
-        }
-        val back = IconView(this, IconView.Icon.BACK).apply {
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            background = pressable(oval(0x00000000))
-            contentDescription = "back"
-            setOnClickListener { finish() }
-        }
-        header.addView(back, lp(dp(44), dp(44)))
-        header.addView(AvatarView(this, friend, isBot), lp(dp(38), dp(38)).margins(l = dp(4)))
-        val titles = vertical()
-        titles.addView(label(friend, 16f, Fonts.semibold(this)), lp(WRAP, WRAP))
-        val status = when {
-            isBot -> "online · turnip helper"
-            f?.online == true -> "online"
-            else -> "offline · messages stay on this phone"
-        }
-        val statusRow = horizontal()
-        if (isBot || f?.online == true) statusRow.addView(DotView(this, true), lp(dp(7), dp(7)).margins(r = dp(5)))
-        statusRow.addView(label(status, 12f, Fonts.regular(this), Palette.TEXT_DIM), lp(WRAP, WRAP))
-        titles.addView(statusRow, lp(WRAP, WRAP).margins(t = dp(2)))
-        header.addView(titles, lp(0, WRAP, 1f).margins(l = dp(10)))
-        root.addView(header, lp())
-
-        // messages
         listView = ListView(this).apply {
-            divider = null
-            dividerHeight = 0
-            transcriptMode = ListView.TRANSCRIPT_MODE_ALWAYS_SCROLL
-            isStackFromBottom = true
-            selector = rounded(0x00000000, 0f)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            clipToPadding = false
+            divider = null; dividerHeight = 0; isStackFromBottom = true
+            transcriptMode = AbsListView.TRANSCRIPT_MODE_NORMAL
+            selector = android.graphics.drawable.ColorDrawable(0)
             adapter = this@ChatActivity.adapter
+            setOnScrollListener(object : AbsListView.OnScrollListener {
+                override fun onScrollStateChanged(v: AbsListView?, s: Int) {}
+                override fun onScroll(v: AbsListView?, first: Int, visible: Int, total: Int) { if (first == 0 && total > 0) loadMore() }
+            })
         }
         root.addView(listView, lp(MATCH, 0, 1f))
 
-        // composer
-        val composer = horizontal().apply {
-            setPadding(dp(10), dp(8), dp(10), dp(10))
-            setBackgroundColor(0xFF141414.toInt())
+        typingLine = label("", 12f, Fonts.regular(this), Palette.TEXT_DIM).apply { setPadding(dp(16), dp(2), dp(16), dp(2)); gone() }
+        root.addView(typingLine, lp())
+
+        replyBar = horizontal().apply { setPadding(dp(14), dp(6), dp(6), dp(6)); setBackgroundColor(Palette.PANEL); gone() }
+        replyText = label("", 12.5f, Fonts.regular(this), Palette.TEXT_DIM).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }
+        replyBar.addView(replyText, lp(0, WRAP, 1f))
+        replyBar.addIcon(iconButton(R.drawable.ic_close, "cancel", Palette.TEXT_DIM, 18, 32) { clearCompose() }, 32)
+        root.addView(replyBar, lp())
+
+        val composer = horizontal().apply { setPadding(dp(8), dp(8), dp(8), dp(10)) }
+        composer.addIcon(iconButton(R.drawable.ic_add, "send a picture", Palette.WHITE, 22, 40) { pickImage() }.apply { background = pressable(oval(Palette.PANEL)) })
+        val box = horizontal().apply { background = rounded(Palette.FIELD, dp(22).toFloat()); setPadding(dp(14), 0, dp(4), 0) }
+        input = EditText(this).apply {
+            background = null; setTextColor(Palette.WHITE); setHintTextColor(Palette.TEXT_MUTED); typeface = Fonts.regular(this@ChatActivity)
+            textSize = 15f * prefs.textScale; maxLines = 5; setPadding(0, dp(10), 0, dp(10))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            if (prefs.enterSends) { imeOptions = EditorInfo.IME_ACTION_SEND; inputType = inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE.inv(); setRawInputType(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES) }
+            setOnEditorActionListener { _, id, ev -> if (id == EditorInfo.IME_ACTION_SEND || (ev?.keyCode == KeyEvent.KEYCODE_ENTER && prefs.enterSends)) { send(); true } else false }
         }
-        val input = field("message @$friend").apply {
-            setSingleLine(false)
-            maxLines = 4
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            background = rounded(0xFF222222.toInt(), dp(22).toFloat())
-            setPadding(dp(16), dp(11), dp(16), dp(11))
-        }
-        composer.addView(input, lp(0, WRAP, 1f))
-        val send = FrameLayout(this).apply {
-            background = pressable(oval(Palette.WHITE), 0x33000000)
-            isClickable = true
-            contentDescription = "send"
-            addView(IconView(this@ChatActivity, IconView.Icon.SEND, Palette.BLACK), flp(MATCH, MATCH).apply { setMargins(dp(10), dp(10), dp(10), dp(10)) })
-        }
-        composer.addView(send, lp(dp(44), dp(44)).margins(l = dp(8)))
+        input.onChange { typed() }
+        box.addView(input, lp(0, WRAP, 1f))
+        box.addIcon(iconButton(R.drawable.ic_mood, "emoji", Palette.TEXT_DIM, 22, 38) { emoji() }, 38)
+        composer.addView(box, lp(0, WRAP, 1f).margins(l = dp(8), r = dp(8)))
+        composer.addIcon(iconButton(R.drawable.ic_send, "send", Palette.ON_ACCENT, 20, 42) { send() }.apply { background = pressable(oval(Palette.ACCENT)) }, 42)
         root.addView(composer, lp())
         setContentView(root)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
 
-        fun sendNow() {
-            val text = input.text.toString().trim()
-            if (text.isEmpty()) return
-            store.addMessage(me, friend, me, text)
-            input.setText("")
-            reload()
-            if (isBot) handler.postDelayed({
-                if (!isFinishing) { store.addMessage(me, friend, friend, botReply(text)); reload() }
-            }, 900)
-        }
-        send.alpha = 0.5f
-        input.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) { send.alpha = if (s.isNullOrBlank()) 0.5f else 1f }
-        })
-        send.setOnClickListener { sendNow() }
-        input.setOnEditorActionListener { _, actionId, event ->
-            if (actionId == EditorInfo.IME_ACTION_SEND || (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)) {
-                sendNow(); true
-            } else false
-        }
-        reload()
+        header()
+        input.hint = if (cid != null) "send something in #${channel()?.name ?: ""}..." else "message ${State.user(dmWith!!).name}..."
+        intent.getStringExtra("share")?.let { input.setText(it) }
     }
 
-    override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
-        super.onDestroy()
+    override fun onStart() {
+        super.onStart()
+        State.listen(onState)
+        State.openConv = convId; State.unread.remove(convId); Notifier.clear(this, convId)
+        val c = State.conv(convId)
+        if (!c.loaded) loadHistory(null) else reload(stick = true)
+        listView.postDelayed(tick, 2000)
     }
 
-    private fun reload() {
-        messages = store.messages(me, friend)
+    override fun onStop() {
+        super.onStop(); State.unlisten(onState); listView.removeCallbacks(tick)
+        if (State.openConv == convId) State.openConv = null
+        State.fire("dms"); State.fire("servers")
+    }
+
+    private fun channel(): Channel? = cid?.let { id -> State.serverOfChannel(id)?.channels?.firstOrNull { it.id == id } }
+
+    private fun header() {
+        if (cid != null) {
+            val s = State.serverOfChannel(cid!!); val ch = channel()
+            if (s == null || ch == null) { headerTitle.text = "channel"; headerSub.text = "you're not in this server anymore"; return }
+            headerTitle.text = "#${ch.name} - ${s.onlineCount()} online"
+            headerSub.text = ch.topic.ifBlank { s.name }
+        } else {
+            val u = State.user(dmWith!!)
+            headerTitle.text = u.name
+            headerSub.text = "@${u.u} · " + HomeActivity.statusWord(u.status)
+        }
+    }
+
+    private fun titleTapped() {
+        if (dmWith != null) Sheets.profile(this, dmWith!!)
+        else { val s = State.serverOfChannel(cid!!) ?: return; val ch = channel() ?: return
+            if (s.owner == State.myName) ServerSettingsActivity.channelMenu(this, s, ch) else if (ch.topic.isNotBlank()) dialog().setTitle("#${ch.name}").setMessage(ch.topic).setPositiveButton("ok", null).show() }
+    }
+
+    private fun loadHistory(before: String?) {
+        val c = State.conv(convId)
+        if (c.loading) return
+        c.loading = true
+        val (t, kv) = if (dmWith != null) "dm_history" to ("with" to dmWith) else "ch_history" to ("cid" to cid)
+        Net.call(t, kv, "before" to before) { d, err ->
+            c.loading = false
+            if (d == null) { if (err != null && before == null) toast(err); return@call }
+            val got = d.getJSONArray("msgs").objects().map { Msg.from(it) }
+            if (before == null) { c.msgs.clear(); c.msgs.addAll(got) } else c.msgs.addAll(0, got)
+            c.more = d.optBoolean("more"); c.loaded = true
+            if (before == null) reload(stick = true) else {
+                val firstVisible = listView.firstVisiblePosition
+                reload(stick = false)
+                listView.setSelection(firstVisible + got.size)
+            }
+        }
+    }
+
+    private fun loadMore() { val c = State.conv(convId); if (c.loaded && c.more && !c.loading && c.msgs.isNotEmpty()) loadHistory(c.msgs.first().id) }
+
+    private fun reload(stick: Boolean) {
+        rows.clear(); rows.addAll(State.conv(convId).msgs)
         adapter.notifyDataSetChanged()
-        listView.setSelection(adapter.count - 1)
+        if (stick) listView.post { listView.setSelection(adapter.count - 1) }
     }
 
-    private fun botReply(text: String): String {
-        val t = text.lowercase()
-        return when {
-            t.contains("help") || t.contains("how") ->
-                "tap + on the left of your home screen to add a friend by username. requests you send show under Requests Sent."
-            t.contains("key") || t.contains("password") ->
-                "your security key is your password. turnip never stores it, only a scrambled version, so keep your copy safe."
-            t.contains("data") || t.contains("privacy") || t.contains("safe") ->
-                "no email, no phone number, no ID. what you see here stays on this phone."
-            Regex("\\b(hi|hey|yo|hello|wsp|sup|wassup)\\b").containsMatchIn(t) -> "yo! what's up?"
-            else -> listOf("nice", "lol fr", "true", "say \"help\" if you want a quick tour.")[((t.hashCode() % 4) + 4) % 4]
+    private fun showTyping() {
+        if (!prefs.showTyping) { typingLine.gone(); return }
+        val names = State.typingNames(convId).map { State.user(it).name }
+        typingLine.gone(names.isEmpty())
+        typingLine.text = when (names.size) { 0 -> ""; 1 -> "${names[0]} is saying something..."; 2 -> "${names[0]} and ${names[1]} are saying something..."; else -> "a few people are saying something..." }
+    }
+
+    private fun typed() {
+        if (!prefs.sendTyping || input.text.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (now - lastTypingSent < 3500) return
+        lastTypingSent = now
+        if (dmWith != null) Net.call("typing", "to" to dmWith) else Net.call("typing", "cid" to cid)
+    }
+
+    private fun clearCompose() { replyTo = null; editing = null; replyBar.gone(); if (input.tag == "edit") { input.setText(""); input.tag = null } }
+
+    private fun send(img: String? = null) {
+        val text = input.text.toString().trim()
+        if (text.isEmpty() && img == null) return
+        editing?.let { m ->
+            Net.call("msg_edit", "conv" to convId, "id" to m.id, "text" to text) { _, err -> if (err != null) toast(err) }
+            input.setText(""); clearCompose(); return
+        }
+        val nonce = Keys.nonce()
+        val local = Msg("local-$nonce", State.myName, text, System.currentTimeMillis(), img, img != null, 0, replyTo?.id, nonce, pending = true)
+        State.conv(convId).let { if (it.loaded) it.msgs.add(local) }
+        reload(stick = true)
+        val p = JSONObject().put("text", text).put("nonce", nonce)
+        if (img != null) p.put("img", img)
+        replyTo?.let { p.put("replyTo", it.id) }
+        if (dmWith != null) p.put("to", dmWith) else p.put("cid", cid)
+        input.setText(""); clearCompose()
+        Net.call(if (dmWith != null) "dm_send" else "ch_send", p) { d, err ->
+            val msgs = State.conv(convId).msgs
+            if (d == null) { msgs.remove(local); reload(false); toast(err ?: "couldn't send that"); if (text.isNotEmpty() && input.text.isEmpty()) input.setText(text); return@call }
+            val m = Msg.from(d.getJSONObject("msg")); State.addMsg(convId, m)
+            msgs.removeAll { it.id == local.id }
+            if (dmWith != null) { State.dmLast[dmWith!!] = m }
+            reload(stick = true)
         }
     }
 
-    private inner class MessageAdapter : BaseAdapter() {
-        override fun getCount() = messages.size
-        override fun getItem(position: Int) = messages[position]
-        override fun getItemId(position: Int) = position.toLong()
+    // ---- pictures ----
+    private fun pickImage() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+        try { startActivityForResult(Intent.createChooser(i, "send a picture"), REQ_IMG) } catch (e: Exception) { toast("no app found to pick a picture") }
+    }
+
+    @Deprecated("framework callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode == REQ_IMG && resultCode == RESULT_OK) {
+            val b64 = Images.encode(this, uri, 1280, 290_000)
+            if (b64 == null) toast("couldn't read that picture") else send(b64)
+        }
+    }
+
+    // ---- emoji ----
+    private fun emoji() {
+        val list = "😀 😂 🥲 😊 😍 😎 🤔 😴 😭 😡 🥺 😳 🤯 🥳 😇 🤡 👍 👎 👏 🙏 💪 👀 🫡 🤝 ❤️ 💜 💚 💛 🔥 ✨ ⭐ 🎉 🎮 🎧 🍕 🍔 🥔 🌱 🐸 🐱 🐶 💀 👻 🤖 ✅ ❌ ❓ 💯".split(" ")
+        val grid = GridLayout(this).apply { columnCount = 8; setPadding(dp(10), dp(10), dp(10), dp(10)) }
+        val d = dialog().setTitle("emoji").setView(grid).setNegativeButton("close", null).create()
+        for (e in list) grid.addView(label(e, 24f).apply {
+            gravity = Gravity.CENTER; setPadding(dp(6), dp(6), dp(6), dp(6)); isClickable = true
+            setOnClickListener { input.text.insert(input.selectionStart.coerceAtLeast(0), e); d.dismiss() }
+        })
+        d.show()
+    }
+
+    private fun search() {
+        prompt("search this chat", "words to find", ok = "search") { q ->
+            val f = q.trim().lowercase(); if (f.isEmpty()) return@prompt
+            val i = rows.indexOfLast { it.text.lowercase().contains(f) }
+            if (i < 0) toast(if (State.conv(convId).more) "not in the loaded messages. scroll up to load older ones." else "no matches") else listView.setSelection(i)
+        }
+    }
+
+    // ---- long press menu ----
+    private fun menu(m: Msg) {
+        if (m.pending || m.sys) return
+        val mine = m.from == State.myName
+        val owner = cid != null && State.serverOfChannel(cid!!)?.owner == State.myName
+        val items = mutableListOf("reply", "copy text", "view profile")
+        if (mine && m.text.isNotEmpty()) items.add("edit")
+        if (mine || owner) items.add("delete")
+        dialog().setItems(items.toTypedArray()) { _, i ->
+            when (items[i]) {
+                "reply" -> { replyTo = m; editing = null; replyText.text = "replying to ${State.user(m.from).name}: ${m.text.ifBlank { "a picture" }}"; replyBar.gone(false); showKeyboard(input) }
+                "copy text" -> { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("message", m.text)); toast("copied") }
+                "view profile" -> Sheets.profile(this, m.from)
+                "edit" -> { editing = m; replyTo = null; input.tag = "edit"; input.setText(m.text); input.setSelection(m.text.length); replyText.text = "editing your message"; replyBar.gone(false); showKeyboard(input) }
+                "delete" -> {
+                    val go = { Net.call("msg_delete", "conv" to convId, "id" to m.id) { _, err -> if (err != null) toast(err) } }
+                    if (prefs.confirmDelete) confirm("delete this message?", "this can't be undone.", "delete", true) { go() } else go()
+                }
+            }
+        }.show()
+    }
+
+    // ---- the message list ----
+    inner class MsgAdapter : BaseAdapter() {
+        override fun getCount() = rows.size + 1
+        override fun getItem(p: Int): Any? = if (p == 0) null else rows[p - 1]
+        override fun getItemId(p: Int) = p.toLong()
         override fun getViewTypeCount() = 2
-        override fun getItemViewType(position: Int) = if (messages[position].from == me) 0 else 1
+        override fun getItemViewType(p: Int) = if (p == 0) 0 else 1
 
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val m = messages[position]
-            val mine = m.from == me
-            val ctx = this@ChatActivity
-            val wrap = ctx.vertical().apply {
-                setGravity(if (mine) Gravity.END else Gravity.START)
-                setPadding(0, dp(4), 0, dp(4))
-            }
-            val bubble = ctx.label(m.text, 15f, Fonts.regular(ctx), if (mine) Palette.BLACK else Palette.WHITE).apply {
-                setLineSpacing(0f, 1.15f)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                background = rounded(if (mine) Palette.WHITE else 0xFF2A2A2A.toInt(), dp(18).toFloat())
-                maxWidth = (resources.displayMetrics.widthPixels * 0.75f).toInt()
-                setTextIsSelectable(false)
-            }
-            wrap.addView(bubble, LinearLayout.LayoutParams(WRAP, WRAP))
-            val showTime = position == messages.size - 1 || messages[position + 1].from != m.from ||
-                messages[position + 1].at - m.at > 5 * 60_000
-            if (showTime) wrap.addView(ctx.label(Store.ago(m.at), 11f, Fonts.regular(ctx), Palette.TEXT_MUTED),
-                LinearLayout.LayoutParams(WRAP, WRAP).margins(t = dp(3), l = dp(6), r = dp(6)))
-            return wrap
+        override fun getView(p: Int, convertView: View?, parent: ViewGroup?): View {
+            if (p == 0) return startView()
+            val m = rows[p - 1]
+            val prev = if (p >= 2) rows[p - 2] else null
+            val grouped = prev != null && prev.from == m.from && !prev.sys && m.ts - prev.ts < 5 * 60_000 && m.replyTo == null
+            return msgView(m, grouped)
         }
     }
 
-    companion object { const val EXTRA_FRIEND = "friend" }
+    private fun startView(): View {
+        val c = State.conv(convId)
+        val v = vertical().apply { setPadding(dp(16), dp(24), dp(16), dp(12)) }
+        if (c.more || !c.loaded) {
+            v.addView(label(if (c.loaded) "scroll up for older messages" else "loading...", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { gravity = Gravity.CENTER }, lp())
+            return v
+        }
+        if (cid != null) {
+            val ch = channel()
+            v.addView(FrameLayout(this).apply { background = oval(Palette.PANEL); addView(icon(R.drawable.ic_tag, Palette.WHITE, 34, 64), flp(MATCH, MATCH)) }, lp(dp(64), dp(64)))
+            v.addView(label("the start of #${ch?.name ?: ""}...", 22f, Fonts.bold(this)), lp().margins(t = dp(12)))
+            v.addView(label("what will happen here?", 14f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(4)))
+        } else {
+            val u = State.user(dmWith!!)
+            v.addView(AvatarView(this).apply { user = u }, lp(dp(72), dp(72)))
+            v.addView(label(u.name, 22f, Fonts.bold(this)), lp().margins(t = dp(12)))
+            v.addView(label("this is the start of your chat with @${u.u}.", 14f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(4)))
+        }
+        return v
+    }
+
+    private fun msgView(m: Msg, grouped: Boolean): View {
+        val u = State.user(m.from)
+        val compact = prefs.compact
+        val row = horizontal().apply {
+            gravity = Gravity.TOP
+            setPadding(dp(14), dp(if (grouped) 1 else if (compact) 6 else 10), dp(14), dp(2))
+            alpha = if (m.pending) 0.55f else 1f
+            background = pressable(rounded(0, 0f))
+            isLongClickable = true
+            setOnLongClickListener { menu(m); true }
+        }
+        val avSize = if (compact) 30 else 40
+        if (prefs.showAvatars) {
+            if (grouped) row.addView(View(this), lp(dp(avSize), 1))
+            else row.addView(AvatarView(this).apply { user = u; isClickable = true; setOnClickListener { Sheets.profile(this@ChatActivity, u.u) } }, lp(dp(avSize), dp(avSize)))
+        }
+        val col = vertical()
+        if (m.replyTo != null) {
+            val orig = State.conv(convId).msgs.firstOrNull { it.id == m.replyTo }
+            col.addView(label("↪ " + (orig?.let { "${State.user(it.from).name}: ${it.text.ifBlank { "a picture" }}" } ?: "a message that isn't loaded"), 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(b = dp(2)))
+        }
+        if (!grouped) {
+            val head = horizontal()
+            val nameColor = if (Palette.colorMode) parseColor(u.color, Palette.WHITE) else Palette.WHITE
+            head.addView(label(u.name, 15f, Fonts.bold(this), nameColor).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END; isClickable = true; setOnClickListener { Sheets.profile(this@ChatActivity, u.u) } }, lp(WRAP, WRAP))
+            if (u.bot) head.addView(label("BOT", 9.5f, Fonts.monoBold(this), Palette.ON_ACCENT).apply { setPadding(dp(4), dp(1), dp(4), dp(1)); background = rounded(Palette.ACCENT, dp(3).toFloat()) }, lp(WRAP, WRAP).margins(l = dp(6)))
+            head.addView(label(if (m.pending) "sending..." else Time.clock(m.ts, prefs.time24), 11f, Fonts.regular(this), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(l = dp(8)))
+            col.addView(head, lp().margins(b = dp(2)))
+        }
+        if (m.text.isNotEmpty()) {
+            val t = label("", 15f, Fonts.regular(this)).apply { setLineSpacing(0f, 1.15f); setTextIsSelectable(false) }
+            Rich.apply(t, m.text + if (m.edited > 0 && prefs.showEdited) " (edited)" else "")
+            col.addView(t, lp())
+        }
+        if (m.hasImg) {
+            if (!prefs.showImages) col.addView(label("picture hidden · turn on pictures in settings", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
+            else {
+                val bmp = Avatars.bitmap(m.img)
+                if (bmp != null) {
+                    val iv = ImageView(this).apply {
+                        setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_START; adjustViewBounds = true
+                        maxHeight = dp(280); clipToOutline = true; background = rounded(Palette.PANEL, dp(10).toFloat())
+                        setOnClickListener { Images.show(this@ChatActivity, bmp) }
+                        setOnLongClickListener { menu(m); true }
+                    }
+                    col.addView(iv, lp(WRAP, WRAP).margins(t = dp(4)))
+                } else col.addView(label("picture", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
+            }
+        }
+        row.addView(col, lp(0, WRAP, 1f).margins(l = if (prefs.showAvatars) dp(12) else 0))
+        return row
+    }
+
+    companion object {
+        private const val REQ_IMG = 11
+        fun dmIntent(ctx: Context, u: String) = Intent(ctx, ChatActivity::class.java).putExtra("dm", u)
+        fun channelIntent(ctx: Context, cid: String) = Intent(ctx, ChatActivity::class.java).putExtra("cid", cid)
+    }
+}
+
+/** Shrinks pictures before sending, and shows them full screen. */
+object Images {
+    fun encode(ctx: Context, uri: Uri, maxSide: Int, maxChars: Int): String? = try {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        var sample = 1
+        while (opts.outWidth / sample > maxSide * 2 || opts.outHeight / sample > maxSide * 2) sample *= 2
+        val bmp = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+        if (bmp == null) null else {
+            var side = maxSide; var q = 82; var out: String
+            while (true) {
+                val sc = minOf(1f, side.toFloat() / maxOf(bmp.width, bmp.height))
+                val s = if (sc < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * sc).toInt().coerceAtLeast(1), (bmp.height * sc).toInt().coerceAtLeast(1), true) else bmp
+                val bo = ByteArrayOutputStream(); s.compress(Bitmap.CompressFormat.JPEG, q, bo)
+                out = Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP)
+                if (out.length <= maxChars || side < 160) break
+                if (q > 60) q -= 10 else side = (side * 0.75f).toInt()
+            }
+            if (out.length <= maxChars) out else null
+        }
+    } catch (e: Exception) { null }
+
+    fun show(a: BaseActivity, bmp: Bitmap) {
+        val d = android.app.Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        d.setContentView(ImageView(a).apply { setImageBitmap(bmp); scaleType = ImageView.ScaleType.FIT_CENTER; setBackgroundColor(Palette.BLACK); setOnClickListener { d.dismiss() } })
+        d.show()
+    }
 }

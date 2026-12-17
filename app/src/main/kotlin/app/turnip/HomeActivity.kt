@@ -1,5 +1,8 @@
 package app.turnip
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -12,312 +15,410 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Page 4 of the mockup: side rail, "Your home" panel with friend tabs, and the profile card. */
+/** Pages 4 to 6 of the design: server rail, your home (friends and DMs) or a server's channels, and your profile bar. */
 class HomeActivity : BaseActivity() {
-    private enum class Tab(val title: String, val empty: String) {
-        ONLINE("Currently Online", "nobody's online right now."),
-        OFFLINE("Currently Offline", "no offline friends."),
-        FRIENDS("Friends", "no friends yet. tap + on the left to add one."),
-        SENT("Requests Sent", "you haven't sent any requests."),
-        RECEIVED("Received", "no requests right now."),
-    }
-
-    private lateinit var me: String
-    private var tab = Tab.ONLINE
-    private val chips = HashMap<Tab, TextView>()
-    private lateinit var list: LinearLayout
-    private lateinit var myAvatar: AvatarView
-    private lateinit var profileName: TextView
-    private lateinit var mic: IconView
+    private var selected: String? = null // null = home, else server id
+    private var tab = "all"
+    private var filter = ""
+    private lateinit var rail: LinearLayout
+    private lateinit var main: FrameLayout
+    private lateinit var profileBar: LinearLayout
+    private lateinit var conn: TextView
+    private val onState: (String) -> Unit = { t -> if (t in setOf("rel", "dms", "servers", "me", "presence", "profile", "voice", "sync")) refreshSoon() }
+    private val onNet: (Net.St) -> Unit = { showConn() }
+    private val onVoice: () -> Unit = { refreshSoon() }
+    private var pendingRefresh = false
+    private var searchField: android.widget.EditText? = null
+    private var relist: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        me = store.session ?: run { goWelcome(); return }
-        if (store.account(me) == null) { goWelcome(); return }
-        savedInstanceState?.getString("tab")?.let { t -> Tab.values().firstOrNull { it.name == t }?.let { tab = it } }
+        if (prefs.token == null) return
+        selected = savedInstanceState?.getString("sel")
+        tab = savedInstanceState?.getString("tab") ?: intent.getStringExtra("tab") ?: "all"
 
-        window.statusBarColor = Palette.BLACK
-        val root = horizontal().apply {
-            setGravity(Gravity.NO_GRAVITY)
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(Palette.BLACK, 0xFF151515.toInt()))
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+        val root = vertical().apply { setBackgroundColor(Palette.BLACK) }
+        conn = label("connecting...", 12f, Fonts.bold(this), Palette.BLACK).apply {
+            gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(4)); setBackgroundColor(Palette.IDLE); gone()
+            setOnClickListener { Net.reconnectNow(this@HomeActivity) }
         }
-        root.addView(buildRail(), lp(dp(60), MATCH))
-        val right = vertical()
-        right.addView(buildPanel(), lp(MATCH, 0, 1f))
-        right.addView(buildProfileCard(), lp(MATCH, dp(64)).margins(t = dp(8)))
-        root.addView(right, lp(0, MATCH, 1f).margins(l = dp(8)))
+        root.addView(conn, lp())
+        val body = horizontal().apply { gravity = Gravity.TOP }
+        val railScroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; setBackgroundColor(Palette.RAIL) }
+        rail = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(10), 0, dp(10)) }
+        railScroll.addView(rail, FrameLayout.LayoutParams(MATCH, WRAP))
+        body.addView(railScroll, lp(dp(70), MATCH))
+        main = FrameLayout(this)
+        body.addView(main, lp(0, MATCH, 1f))
+        root.addView(body, lp(MATCH, 0, 1f))
+        profileBar = horizontal()
+        root.addView(profileBar, lp())
         setContentView(root)
+        askNotificationsOnce()
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (!::list.isInitialized) return
-        val acc = store.account(me) ?: run { goWelcome(); return }
-        profileName.text = acc.displayName
-        myAvatar.name = acc.displayName
-        myAvatar.invalidate()
-        refreshMic()
-        render()
+    override fun onStart() {
+        super.onStart()
+        State.listen(onState); Net.onState(onNet); Voice.listen(onVoice)
+        if (prefs.token != null) { Net.connect(this); if (State.synced) refresh() else Net.sync() }
+        showConn(); refresh()
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putString("tab", tab.name)
+    override fun onStop() { super.onStop(); State.unlisten(onState); Net.offState(onNet); Voice.unlisten(onVoice) }
+
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putString("sel", selected); outState.putString("tab", tab) }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("tab")?.let { tab = it; selected = null; refresh() } }
+
+    private fun showConn() {
+        val st = Net.state
+        conn.gone(st == Net.St.READY || prefs.token == null)
+        conn.text = when (st) { Net.St.OFFLINE -> (Net.lastError ?: "offline") + " · tap to retry"; else -> "connecting..." }
     }
 
-    private fun goWelcome() {
-        startActivity(Intent(this, WelcomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-        finish()
+    private fun refreshSoon() { if (pendingRefresh) return; pendingRefresh = true; main.post { pendingRefresh = false; refresh() } }
+
+    private fun refresh() {
+        if (selected != null && !State.servers.containsKey(selected!!)) selected = null
+        buildRail(); buildProfileBar()
+        if (searchField?.hasFocus() == true && relist != null) { relist!!.invoke(); return }
+        val scrollY = (main.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+        main.removeAllViews()
+        if (selected == null) buildHome() else buildServer(State.servers[selected!!]!!)
+        (main.getChildAt(0) as? ScrollView)?.let { s -> s.post { s.scrollTo(0, scrollY) } }
     }
 
-    // ---------- rail ----------
+    // ---- left rail ----
+    private fun railItem(v: View, desc: String, onClick: () -> Unit) {
+        v.contentDescription = desc
+        v.isClickable = true
+        v.setOnClickListener { onClick() }
+        rail.addView(v, lp(dp(54), dp(54)).margins(b = dp(8)))
+    }
 
-    private fun railButton(content: View, bg: Int, size: Int, radius: Float, desc: String): FrameLayout =
-        FrameLayout(this).apply {
-            background = pressable(rounded(bg, radius))
-            isClickable = true
-            contentDescription = desc
-            val pad = size / 5
-            addView(content, flp(MATCH, MATCH).apply { setMargins(pad, pad, pad, pad) })
+    private fun buildRail() {
+        rail.removeAllViews()
+        val home = FrameLayout(this).apply {
+            background = rounded(if (selected == null) Palette.PANEL_HI else Palette.PANEL, dp(if (selected == null) 16 else 27).toFloat())
+            addView(TurnipMark(this@HomeActivity), flp(dp(26), dp(30), Gravity.CENTER))
         }
-
-    private fun buildRail(): View {
-        val rail = vertical().apply {
-            setGravity(Gravity.CENTER_HORIZONTAL)
-            background = rounded(Palette.RAIL, dp(14).toFloat())
-            setPadding(0, dp(10), 0, dp(10))
-        }
-        val home = railButton(TurnipIconView(this, Palette.BLACK), Palette.WHITE, dp(42), dp(12).toFloat(), "home")
-        rail.addView(home, lp(dp(42), dp(42)))
-        home.setOnClickListener { selectTab(Tab.ONLINE) }
-
-        myAvatar = AvatarView(this, store.account(me)?.displayName ?: me)
-        myAvatar.contentDescription = "your profile"
-        rail.addView(myAvatar, lp(dp(40), dp(40)).margins(t = dp(12)))
-        myAvatar.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
-
-        val explore = railButton(IconView(this, IconView.Icon.COMPASS), 0xFF2C2C2C.toInt(), dp(40), dp(20).toFloat(), "explore")
-        rail.addView(explore, lp(dp(40), dp(40)).margins(t = dp(12)))
-        explore.setOnClickListener {
-            dialog().setTitle("explore")
-                .setMessage("public servers are coming soon. for now turnip is just you and your friends.")
-                .setPositiveButton("ok", null).show()
-        }
-
-        val add = railButton(IconView(this, IconView.Icon.PLUS), 0xFF2C2C2C.toInt(), dp(40), dp(20).toFloat(), "add a friend")
-        rail.addView(add, lp(dp(40), dp(40)).margins(t = dp(12)))
-        add.setOnClickListener { addFriendDialog() }
-
-        rail.addView(View(this), lp(MATCH, 0, 1f))
-        val gear = railButton(IconView(this, IconView.Icon.GEAR), Palette.RAIL, dp(40), dp(20).toFloat(), "settings")
-        rail.addView(gear, lp(dp(40), dp(40)))
-        gear.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
-        return rail
-    }
-
-    // ---------- panel ----------
-
-    private fun buildPanel(): View {
-        val panel = vertical().apply {
-            background = rounded(Palette.PANEL, dp(14).toFloat())
-            setPadding(dp(14), dp(14), dp(14), dp(6))
-        }
-        val header = horizontal()
-        header.addView(LogoView(this, 20f), lp(WRAP, WRAP))
-        header.addView(label("Your home", 14f, Fonts.medium(this)), lp(WRAP, WRAP).margins(l = dp(12)))
-        panel.addView(header, lp())
-
-        val chipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-        val chipRow = horizontal()
-        for (t in Tab.values()) {
-            val chip = label(t.title, 12f, Fonts.medium(this)).apply {
-                setPadding(dp(14), dp(9), dp(14), dp(9))
-                isClickable = true
-                setOnClickListener { selectTab(t) }
+        railItem(home, "home") { selected = null; refresh() }
+        rail.addView(View(this).apply { setBackgroundColor(Palette.DIVIDER) }, lp(dp(32), dp(2)).margins(b = dp(8)))
+        for (s in State.servers.values) {
+            val v = ServerIconView(this).apply {
+                server = s; this.selected = this@HomeActivity.selected == s.id
+                unread = s.channels.any { (State.unread["ch:${it.id}"] ?: 0) > 0 }
             }
-            chips[t] = chip
-            chipRow.addView(chip, lp(WRAP, WRAP).margins(r = dp(8)))
+            railItem(v, s.name) { selected = s.id; refresh() }
+            v.setOnLongClickListener { serverMenu(s); true }
         }
-        chipScroll.addView(chipRow)
-        panel.addView(chipScroll, lp().margins(t = dp(14)))
-
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
-        list = vertical()
-        scroll.addView(list, FrameLayout.LayoutParams(MATCH, WRAP))
-        panel.addView(scroll, lp(MATCH, 0, 1f).margins(t = dp(10)))
-        return panel
+        fun roundBtn(res: Int, desc: String, onClick: () -> Unit) {
+            val f = FrameLayout(this).apply {
+                background = pressable(oval(Palette.PANEL))
+                addView(icon(res, Palette.WHITE, 24, 54), flp(MATCH, MATCH))
+            }
+            railItem(f, desc, onClick)
+        }
+        roundBtn(R.drawable.ic_explore, "explore servers") { startActivity(Intent(this, ExploreActivity::class.java)) }
+        roundBtn(R.drawable.ic_add, "add a server") { addServer() }
+        rail.addView(View(this), lp(MATCH, dp(12)))
+        roundBtn(R.drawable.ic_settings, "settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
     }
 
-    private fun selectTab(t: Tab) {
-        tab = t
-        render()
+    // ---- home: friends and DMs ----
+    private fun buildHome() {
+        val col = vertical()
+        val head = horizontal().apply { setPadding(dp(16), dp(14), dp(8), dp(6)) }
+        val titles = vertical()
+        titles.addView(LogoView(this, 22f), lp(WRAP, WRAP))
+        titles.addView(label("your home", 13f, Fonts.regular(this), Palette.TEXT_DIM), lp(WRAP, WRAP).margins(t = dp(4)))
+        head.addView(titles, lp(0, WRAP, 1f))
+        head.addIcon(iconButton(R.drawable.ic_person_add, "add friend") { addFriend() })
+        col.addView(head, lp())
+
+        val tabs = listOf("all" to "all", "online" to "currently online", "offline" to "currently offline", "friends" to "friends", "sent" to "requests sent", "received" to "received")
+        val strip = horizontal().apply { setPadding(dp(12), dp(6), dp(12), dp(8)) }
+        val incoming = State.rel.values.count { it == "in" }
+        for ((k, name) in tabs) {
+            val on = tab == k
+            val t = label(if (k == "received" && incoming > 0) "$name ($incoming)" else name, 13f, Fonts.bold(this), if (on) Palette.ON_ACCENT else Palette.WHITE).apply {
+                setPadding(dp(12), dp(7), dp(12), dp(7))
+                background = pressable(rounded(if (on) Palette.ACCENT else Palette.CHIP, dp(16).toFloat()))
+                isClickable = true; setOnClickListener { tab = k; refresh() }
+            }
+            strip.addView(t, lp(WRAP, WRAP).margins(r = dp(6)))
+        }
+        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) }, lp())
+
+        val search = field("search friends and messages").apply { setText(filter); setSelection(filter.length) }
+        val listBox = vertical()
+        search.onChange { filter = it; list(listBox) }
+        searchField = search; relist = { list(listBox) }
+        col.addView(search, lp().margins(l = dp(12), r = dp(12), b = dp(6)))
+        col.addView(listBox, lp())
+        list(listBox)
+
+        main.addView(ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
-    private fun render() {
-        for ((t, chip) in chips) {
-            val on = t == tab
-            chip.background = pressable(rounded(if (on) Palette.CHIP_ON else Palette.CHIP, dp(6).toFloat()))
-            chip.setTextColor(if (on) Palette.WHITE else Palette.TEXT_DIM)
+    private fun list(box: LinearLayout) {
+        box.removeAllViews()
+        val f = filter.trim().lowercase()
+        fun match(u: User) = f.isEmpty() || u.u.contains(f) || u.name.lowercase().contains(f)
+        when (tab) {
+            "all" -> {
+                val convs = State.dmLast.entries.sortedByDescending { it.value.ts }.map { it.key }
+                val friendsNoChat = State.friends().filter { it.u !in State.dmLast }.sortedBy { it.name.lowercase() }.map { it.u }
+                val all = (convs + friendsNoChat).map { State.user(it) }.filter(::match)
+                if (all.isEmpty()) empty(box, "no one here yet", "tap the add friend button up top to find people by username.")
+                all.forEach { personRow(box, it, State.dmLast[it.u]) }
+            }
+            "online", "offline", "friends" -> {
+                val fr = State.friends().filter(::match).filter { tab == "friends" || (tab == "online") == it.online }.sortedBy { it.name.lowercase() }
+                if (fr.isEmpty()) empty(box, if (tab == "online") "no friends online" else if (tab == "offline") "nobody's offline" else "no friends yet", "add people by their username with the button up top.")
+                fr.forEach { personRow(box, it, State.dmLast[it.u]) }
+            }
+            "sent", "received" -> {
+                val want = if (tab == "sent") "out" else "in"
+                val us = State.rel.filter { it.value == want }.keys.map { State.user(it) }.filter(::match)
+                if (us.isEmpty()) empty(box, if (tab == "sent") "no requests sent" else "no requests", if (tab == "sent") "requests you send show up here until they're accepted." else "when someone adds you, you'll see it here.")
+                us.forEach { requestRow(box, it, want == "in") }
+            }
         }
-        val all = store.friends(me)
-        val shown = when (tab) {
-            Tab.ONLINE -> all.filter { it.state == Store.FriendState.FRIEND && it.online }
-            Tab.OFFLINE -> all.filter { it.state == Store.FriendState.FRIEND && !it.online }
-            Tab.FRIENDS -> all.filter { it.state == Store.FriendState.FRIEND }
-            Tab.SENT -> all.filter { it.state == Store.FriendState.SENT }
-            Tab.RECEIVED -> all.filter { it.state == Store.FriendState.RECEIVED }
-        }
-        val received = all.count { it.state == Store.FriendState.RECEIVED }
-        chips[Tab.RECEIVED]?.text = if (received > 0) "Received ($received)" else "Received"
-
-        list.removeAllViews()
-        if (shown.isEmpty()) {
-            list.addView(label(tab.empty, 13f, Fonts.regular(this), Palette.TEXT_MUTED).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(12), dp(40), dp(12), dp(40))
-            }, lp())
-            return
-        }
-        for (f in shown) list.addView(row(f), lp())
+        box.addView(View(this), lp(MATCH, dp(20)))
     }
 
-    private fun row(f: Store.Friend): View {
+    private fun empty(box: LinearLayout, title: String, sub: String) {
+        val v = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(24), dp(40), dp(24), dp(10)) }
+        v.addView(icon(R.drawable.ic_group, Palette.TEXT_MUTED, 40, 56), lp(dp(56), dp(56)))
+        v.addView(label(title, 15f, Fonts.bold(this)).apply { gravity = Gravity.CENTER }, lp().margins(t = dp(8)))
+        v.addView(label(sub, 13f, Fonts.regular(this), Palette.TEXT_MUTED).apply { gravity = Gravity.CENTER }, lp().margins(t = dp(4)))
+        box.addView(v, lp())
+    }
+
+    private fun rowBase(u: User): Pair<LinearLayout, LinearLayout> {
         val row = horizontal().apply {
-            setPadding(dp(6), dp(10), dp(6), dp(10))
-            background = pressable(rounded(0x00000000, dp(10).toFloat()))
+            val pad = if (prefs.compact) 6 else 10
+            setPadding(dp(14), dp(pad), dp(10), dp(pad))
+            background = pressable(rounded(0, 0f))
             isClickable = true
         }
-        row.addView(AvatarView(this, f.username, f.isBot), lp(dp(46), dp(46)))
-        val text = vertical()
+        if (prefs.showAvatars) row.addView(AvatarView(this).apply { user = u; showStatus = true }, lp(dp(if (prefs.compact) 36 else 44), dp(if (prefs.compact) 36 else 44)).margins(r = dp(12)))
+        val texts = vertical()
+        row.addView(texts, lp(0, WRAP, 1f))
+        return row to texts
+    }
+
+    private fun personRow(box: LinearLayout, u: User, last: Msg?) {
+        val (row, texts) = rowBase(u)
+        val unread = State.unread[Keys.dmConv(State.myName, u.u)] ?: 0
+        val nameLine = horizontal()
+        nameLine.addView(label(u.name, 15f, Fonts.bold(this)).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp(0, WRAP, 1f))
+        if (u.bot) nameLine.addView(label("BOT", 10f, Fonts.monoBold(this), Palette.ON_ACCENT).apply { setPadding(dp(5), dp(2), dp(5), dp(2)); background = rounded(Palette.ACCENT, dp(4).toFloat()) }, lp(WRAP, WRAP).margins(l = dp(6)))
+        texts.addView(nameLine, lp())
+        val sub = when {
+            last != null -> (if (last.from == State.myName) "you: " else "") + (last.text.ifBlank { if (last.hasImg) "a picture" else "" }) + " • " + Time.ago(last.ts)
+            else -> statusWord(u.status)
+        }
+        texts.addView(label(sub, 13f, if (unread > 0) Fonts.bold(this) else Fonts.regular(this), if (unread > 0) Palette.WHITE else Palette.TEXT_DIM).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(t = dp(2)))
+        if (unread > 0) row.addView(label(if (unread > 99) "99+" else "$unread", 11f, Fonts.bold(this), Palette.WHITE).apply {
+            gravity = Gravity.CENTER; setPadding(dp(6), dp(2), dp(6), dp(2)); background = rounded(Palette.RED, dp(10).toFloat())
+        }, lp(WRAP, WRAP).margins(l = dp(6)))
+        row.setOnClickListener { startActivity(ChatActivity.dmIntent(this, u.u)) }
+        row.setOnLongClickListener { Sheets.profile(this, u.u); true }
+        box.addView(row, lp())
+    }
+
+    private fun requestRow(box: LinearLayout, u: User, incoming: Boolean) {
+        val (row, texts) = rowBase(u)
+        texts.addView(label(u.name, 15f, Fonts.bold(this)), lp())
+        texts.addView(label("@${u.u}", 13f, Fonts.mono(this), Palette.TEXT_DIM), lp().margins(t = dp(2)))
+        if (incoming) row.addIcon(iconButton(R.drawable.ic_check, "accept", Palette.GREEN) {
+            Net.call("friend_accept", "username" to u.u) { _, err -> if (err != null) toast(err) else toast("you're now friends with ${u.name}") }
+        })
+        row.addIcon(iconButton(R.drawable.ic_close, if (incoming) "decline" else "cancel request", Palette.TEXT_DIM) {
+            Net.call("friend_remove", "username" to u.u) { _, err -> if (err != null) toast(err) }
+        })
+        row.setOnClickListener { Sheets.profile(this, u.u) }
+        box.addView(row, lp())
+    }
+
+    private fun addFriend() {
+        prompt("add a friend", "username", message = "type their username exactly, like alijahplayz.", ok = "send request") { t ->
+            val n = t.trim().removePrefix("@").lowercase(); if (n.isEmpty()) return@prompt
+            Net.call("friend_request", "username" to n) { d, err ->
+                if (d == null) toast(err ?: "couldn't send that") else toast(if (d.optString("result") == "accepted") "you're now friends" else "request sent to @$n")
+            }
+        }
+    }
+
+    // ---- a server: banner and channels ----
+    private fun buildServer(s: Server) {
+        val col = vertical()
+        val c = parseColor(s.color)
+        val banner = vertical().apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(shade(c, 0.85f), shade(c, 0.35f), Palette.BLACK))
+            setPadding(dp(16), dp(36), dp(12), dp(14))
+        }
         val nameRow = horizontal()
-        nameRow.addView(label(f.username, 15f, Fonts.semibold(this)).apply {
-            setSingleLine(true); ellipsize = TextUtils.TruncateAt.END
-        }, lp(WRAP, WRAP))
-        if (f.state == Store.FriendState.FRIEND && f.online) nameRow.addView(DotView(this, true), lp(dp(8), dp(8)).margins(l = dp(6)))
-        text.addView(nameRow, lp(WRAP, WRAP))
+        nameRow.addView(label(s.name, 20f, Fonts.bold(this), Palette.WHITE).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp(0, WRAP, 1f))
+        nameRow.addIcon(iconButton(R.drawable.ic_more_vert, "server menu") { serverMenu(s) })
+        banner.addView(nameRow, lp())
+        val mine = s.owner == State.myName
+        val info = horizontal()
+        info.addIcon(icon(R.drawable.ic_shield, Palette.WHITE, 16, 20), 20)
+        info.addView(label(if (mine) "verified by turnip - you own this server" else "${s.members.size} members · ${s.onlineCount()} online", 12f, Fonts.regular(this), Palette.WHITE), lp(0, WRAP, 1f).margins(l = dp(4)))
+        banner.addView(info, lp().margins(t = dp(4)))
+        if (s.desc.isNotBlank()) banner.addView(label(s.desc, 13f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(6)))
+        col.addView(banner, lp())
 
-        val last = store.lastMessage(me, f.username)
-        val sub = when (f.state) {
-            Store.FriendState.SENT -> "request pending"
-            Store.FriendState.RECEIVED -> "wants to be friends"
-            Store.FriendState.FRIEND -> when {
-                last == null -> if (f.online) "online" else "say hi!"
-                last.from == me -> "you: ${last.text}"
-                else -> last.text
+        val search = field("search users or channels").apply { setText(filter); setSelection(filter.length) }
+        col.addView(search, lp().margins(l = dp(12), r = dp(12), t = dp(10), b = dp(4)))
+        val chBox = vertical()
+        col.addView(chBox, lp())
+
+        fun fill() {
+            chBox.removeAllViews()
+            val f = filter.trim().lowercase()
+            val actions = horizontal().apply { setPadding(dp(10), dp(4), dp(10), dp(4)) }
+            fun act(res: Int, text: String, onClick: () -> Unit) {
+                val a = horizontal().apply { setPadding(dp(10), dp(8), dp(12), dp(8)); background = pressable(rounded(Palette.CHIP, dp(18).toFloat())); isClickable = true; setOnClickListener { onClick() } }
+                a.addIcon(icon(res, Palette.WHITE, 18, 22), 22)
+                a.addView(label(text, 13f, Fonts.bold(this)), lp(WRAP, WRAP).margins(l = dp(6)))
+                actions.addView(a, lp(WRAP, WRAP).margins(r = dp(8)))
+            }
+            act(R.drawable.ic_person_add, "invite") { invite(s) }
+            act(R.drawable.ic_settings, "server settings") { startActivity(Intent(this, ServerSettingsActivity::class.java).putExtra("id", s.id)) }
+            chBox.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(actions) }, lp().margins(b = dp(6)))
+
+            for (ch in s.channels.filter { f.isEmpty() || it.name.contains(f) }) channelRow(chBox, s, ch)
+            if (f.isNotEmpty()) {
+                val people = s.members.map { State.user(it.u).copy(status = it.status) }.filter { it.u.contains(f) || it.name.lowercase().contains(f) }
+                if (people.isNotEmpty()) chBox.addView(label("people", 12f, Fonts.bold(this), Palette.TEXT_MUTED), lp().margins(l = dp(16), t = dp(12), b = dp(4)))
+                for (u in people) {
+                    val r = horizontal().apply { setPadding(dp(16), dp(6), dp(12), dp(6)); background = pressable(rounded(0, 0f)); isClickable = true; setOnClickListener { Sheets.profile(this@HomeActivity, u.u) } }
+                    r.addView(AvatarView(this).apply { user = u; showStatus = true }, lp(dp(30), dp(30)).margins(r = dp(10)))
+                    r.addView(label(u.name, 14f, Fonts.bold(this)), lp(0, WRAP, 1f))
+                    chBox.addView(r, lp())
+                }
+            } else {
+                chBox.addView(label("nothing else <:|", 12f, Fonts.mono(this), Palette.TEXT_MUTED).apply { gravity = Gravity.CENTER }, lp().margins(t = dp(24), b = dp(24)))
             }
         }
-        text.addView(label(sub, 13f, Fonts.regular(this), Palette.TEXT_DIM).apply {
-            setSingleLine(true); ellipsize = TextUtils.TruncateAt.END
-        }, lp(WRAP, WRAP).margins(t = dp(3)))
-        row.addView(text, lp(0, WRAP, 1f).margins(l = dp(12)))
-
-        when (f.state) {
-            Store.FriendState.FRIEND -> {
-                if (last != null) row.addView(label(Store.ago(last.at), 11.5f, Fonts.regular(this), Palette.TEXT_DIM), lp(WRAP, WRAP).margins(l = dp(8)))
-                row.setOnClickListener {
-                    startActivity(Intent(this, ChatActivity::class.java).putExtra(ChatActivity.EXTRA_FRIEND, f.username))
-                }
-                if (!f.isBot) row.setOnLongClickListener {
-                    dialog().setTitle("remove @${f.username}?")
-                        .setMessage("you'll stop being friends. your messages stay on this phone.")
-                        .setPositiveButton("remove") { _, _ -> store.removeFriend(me, f.username); render() }
-                        .setNegativeButton("cancel", null).show()
-                    true
-                }
-            }
-            Store.FriendState.RECEIVED -> {
-                row.addView(roundIcon(IconView.Icon.CHECK, Palette.GREEN, "accept") {
-                    store.accept(me, f.username); toast("you're now friends with @${f.username}"); render()
-                }, lp(dp(36), dp(36)).margins(l = dp(6)))
-                row.addView(roundIcon(IconView.Icon.CLOSE, 0xFF444444.toInt(), "decline") {
-                    store.removeFriend(me, f.username); render()
-                }, lp(dp(36), dp(36)).margins(l = dp(8)))
-            }
-            Store.FriendState.SENT -> {
-                row.addView(roundIcon(IconView.Icon.CLOSE, 0xFF444444.toInt(), "cancel request") {
-                    store.removeFriend(me, f.username); render()
-                }, lp(dp(36), dp(36)).margins(l = dp(6)))
-            }
-        }
-        return row
+        search.onChange { filter = it; fill() }
+        searchField = search; relist = { fill() }
+        fill()
+        main.addView(ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
-    private fun roundIcon(icon: IconView.Icon, bg: Int, desc: String, onTap: () -> Unit): View =
-        FrameLayout(this).apply {
-            background = pressable(oval(bg))
+    private fun channelRow(box: LinearLayout, s: Server, ch: Channel) {
+        val unread = State.unread["ch:${ch.id}"] ?: 0
+        val row = horizontal().apply {
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = pressable(rounded(Palette.PANEL, dp(10).toFloat()))
             isClickable = true
-            contentDescription = desc
-            addView(IconView(this@HomeActivity, icon), flp(MATCH, MATCH).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) })
-            setOnClickListener { onTap() }
         }
+        row.addIcon(icon(if (ch.isVoice) R.drawable.ic_volume_up else R.drawable.ic_tag, if (unread > 0) Palette.WHITE else Palette.TEXT_DIM, 20, 26), 26)
+        val t = vertical()
+        t.addView(label(ch.name, 15f, Fonts.bold(this), if (unread > 0 || ch.isVoice) Palette.WHITE else Palette.TEXT_DIM), lp())
+        val inVoice = s.voice[ch.id] ?: emptyList()
+        val sub = if (ch.isVoice) (if (inVoice.isEmpty()) "no one's here" else "${inVoice.size} talking") else if (ch.topic.isNotBlank()) ch.topic else "${s.onlineCount()} online"
+        t.addView(label(sub, 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(t = dp(2)))
+        row.addView(t, lp(0, WRAP, 1f).margins(l = dp(8)))
+        if (unread > 0) row.addView(View(this).apply { background = oval(Palette.WHITE) }, lp(dp(8), dp(8)))
+        box.addView(row, lp().margins(l = dp(10), r = dp(10), t = dp(6)))
+        if (ch.isVoice) for (u in inVoice) {
+            val r = horizontal().apply { setPadding(dp(46), dp(4), dp(12), dp(4)) }
+            val av = AvatarView(this).apply { user = State.user(u); speaking = (System.currentTimeMillis() - (Voice.speakingAt[if (u == State.myName) "me" else u] ?: 0)) < 400 }
+            r.addView(av, lp(dp(24), dp(24)).margins(r = dp(8)))
+            r.addView(label(State.user(u).name, 13f, Fonts.regular(this), Palette.TEXT_DIM), lp(0, WRAP, 1f))
+            if (Voice.remoteMuted[u] == true) r.addIcon(icon(R.drawable.ic_mic_off, Palette.TEXT_MUTED, 16, 22), 22)
+            if (Voice.remoteDeaf[u] == true) r.addIcon(icon(R.drawable.ic_headset_off, Palette.TEXT_MUTED, 16, 22), 22)
+            box.addView(r, lp())
+        }
+        row.setOnClickListener {
+            if (ch.isVoice) startActivity(Intent(this, VoiceActivity::class.java).putExtra("cid", ch.id))
+            else startActivity(ChatActivity.channelIntent(this, ch.id))
+        }
+        if (s.owner == State.myName) row.setOnLongClickListener { ServerSettingsActivity.channelMenu(this, s, ch); true }
+    }
 
-    private fun addFriendDialog() {
-        val input = field("their username").apply { setBackgroundColor(0x00000000) }
-        val box = FrameLayout(this).apply {
-            setPadding(dp(20), dp(8), dp(20), 0)
-            addView(input)
-        }
-        dialog().setTitle("add a friend")
-            .setMessage("type their turnip username.")
-            .setView(box)
-            .setPositiveButton("send request") { _, _ ->
-                val name = Store.normalize(input.text.toString())
-                when (store.sendRequest(me, name)) {
-                    Store.AddResult.Sent -> { toast("request sent to @$name"); selectTab(Tab.SENT) }
-                    Store.AddResult.Accepted -> { toast("you're now friends with @$name"); selectTab(Tab.FRIENDS) }
-                    Store.AddResult.AlreadyFriends -> toast("you're already friends with @$name")
-                    Store.AddResult.AlreadySent -> toast("you already sent @$name a request")
-                    Store.AddResult.Self -> toast("that's you!")
-                    Store.AddResult.Invalid -> toast("usernames are 3 to 20 letters, numbers, dots or underscores")
+    private fun serverMenu(s: Server) {
+        val mine = s.owner == State.myName
+        val items = mutableListOf("invite people", "server settings", "mark as read")
+        if (!mine) items.add("leave server")
+        dialog().setTitle(s.name).setItems(items.toTypedArray()) { _, i ->
+            when (items[i]) {
+                "invite people" -> invite(s)
+                "server settings" -> startActivity(Intent(this, ServerSettingsActivity::class.java).putExtra("id", s.id))
+                "mark as read" -> { s.channels.forEach { State.unread.remove("ch:${it.id}") }; refresh() }
+                "leave server" -> confirm("leave ${s.name}?", "you can join again with an invite.", "leave", true) {
+                    Net.call("server_leave", "id" to s.id) { _, err -> if (err != null) toast(err) }
                 }
             }
-            .setNegativeButton("cancel", null)
-            .show()
+        }.show()
     }
 
-    // ---------- profile card ----------
-
-    private fun buildProfileCard(): View {
-        val card = horizontal().apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Palette.YELLOW, 0xFF6B5A12.toInt(), 0xFF2A2A2A.toInt(), 0xFF2A2A2A.toInt())).apply {
-                setCornerRadius(dp(12).toFloat())
+    private fun invite(s: Server) {
+        val code = s.invite ?: return
+        dialog().setTitle("invite people to ${s.name}")
+            .setMessage("share this invite code. people tap the plus button and choose join a server.\n\n$code")
+            .setPositiveButton("copy code") { _, _ ->
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("turnip invite", code)); toast("invite copied")
             }
-            setPadding(dp(10), 0, dp(10), 0)
-        }
-        val acc = store.account(me)
-        val avatar = AvatarView(this, acc?.displayName ?: me)
-        card.addView(avatar, lp(dp(42), dp(42)))
-        val text = vertical()
-        profileName = label(acc?.displayName ?: me, 14.5f, Fonts.semibold(this)).apply {
-            setSingleLine(true); ellipsize = TextUtils.TruncateAt.END
-            setShadowLayer(4f, 0f, 1f, 0x66000000)
-        }
-        text.addView(profileName, lp(WRAP, WRAP))
-        text.addView(label("@$me", 11.5f, Fonts.mono(this), 0xFFE8E8E8.toInt()).apply {
-            setShadowLayer(4f, 0f, 1f, 0x66000000)
-        }, lp(WRAP, WRAP).margins(t = dp(2)))
-        card.addView(text, lp(0, WRAP, 1f).margins(l = dp(10)))
-        mic = IconView(this, IconView.Icon.MIC_OFF, Palette.RED).apply {
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = pressable(oval(0x00000000))
-            contentDescription = "mute"
-            setOnClickListener {
-                store.setMuted(me, !store.isMuted(me))
-                refreshMic()
-                toast(if (store.isMuted(me)) "muted" else "unmuted")
-            }
-        }
-        card.addView(mic, lp(dp(40), dp(40)))
-        card.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
-        return card
+            .setNeutralButton("share") { _, _ -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "join my server ${s.name} on turnip with the invite code $code"), "share invite")) }
+            .setNegativeButton("close", null).show()
     }
 
-    private fun refreshMic() {
-        val muted = store.isMuted(me)
-        mic.icon = if (muted) IconView.Icon.MIC_OFF else IconView.Icon.MIC
-        mic.color = if (muted) Palette.RED else Palette.WHITE
-        mic.invalidate()
+    private fun addServer() {
+        dialog().setTitle("add a server").setItems(arrayOf("create my own server", "join with an invite code", "explore public servers")) { _, i ->
+            when (i) {
+                0 -> prompt("create a server", "server name", "${State.me?.name ?: ""}'s server".trimStart('\''), ok = "create") { n ->
+                    if (n.isBlank()) return@prompt
+                    Net.call("server_create", "name" to n.trim(), "color" to (State.me?.color ?: "#F2C400")) { d, err ->
+                        if (d == null) { toast(err ?: "couldn't create it"); return@call }
+                        val sv = Server.from(d.getJSONObject("server")); State.servers[sv.id] = sv; selected = sv.id; refresh()
+                    }
+                }
+                1 -> prompt("join a server", "invite code", ok = "join") { code ->
+                    if (code.isBlank()) return@prompt
+                    Net.call("server_join", "code" to code.trim()) { d, err ->
+                        if (d == null) { toast(err ?: "that invite doesn't work"); return@call }
+                        val sv = Server.from(d.getJSONObject("server")); State.servers[sv.id] = sv; selected = sv.id; refresh()
+                    }
+                }
+                2 -> startActivity(Intent(this, ExploreActivity::class.java))
+            }
+        }.show()
+    }
+
+    // ---- profile bar (page 4: name, @handle, mic toggle, up arrow) ----
+    private fun buildProfileBar() {
+        val me = State.me ?: User(prefs.lastUser, prefs.lastUser)
+        profileBar.removeAllViews()
+        val c = parseColor(me.color)
+        val fg = textOn(c)
+        profileBar.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(c, shade(c, 0.8f)))
+        profileBar.setPadding(dp(12), dp(8), dp(6), dp(8))
+        profileBar.addView(AvatarView(this).apply { user = me; showStatus = true; overrideStatus = State.statusPref.takeIf { Net.state == Net.St.READY } ?: "offline" }, lp(dp(40), dp(40)))
+        val t = vertical().apply { isClickable = true; setOnClickListener { Sheets.profile(this@HomeActivity, me.u) } }
+        t.addView(label(me.name, 15f, Fonts.bold(this), fg).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp())
+        val handle = if (Voice.active) "in voice · ${State.serverOfChannel(Voice.channelId!!)?.channels?.firstOrNull { it.id == Voice.channelId }?.name ?: ""}" else "@${me.u}"
+        t.addView(label(handle, 12f, Fonts.mono(this), colorWithAlpha(fg, 200)).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(t = dp(2)))
+        profileBar.addView(t, lp(0, WRAP, 1f).margins(l = dp(10)))
+        if (Voice.active) {
+            profileBar.addIcon(iconButton(R.drawable.ic_call_end, "leave voice", fg) { Voice.leave() })
+            profileBar.addIcon(iconButton(if (Voice.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (Voice.muted) "unmute" else "mute", fg) { Voice.setMuted(!Voice.muted) })
+        } else {
+            val muted = prefs.startMuted
+            profileBar.addIcon(iconButton(if (muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (muted) "join voice unmuted" else "join voice muted", fg) {
+                prefs.set("start_muted", !muted); toast(if (!muted) "you'll join voice chats muted" else "you'll join voice chats with your mic on"); buildProfileBar()
+            })
+        }
+        profileBar.addIcon(iconButton(R.drawable.ic_chevron_right, "status and profile", fg) { Sheets.status(this) }.apply { rotation = -90f })
+    }
+
+    companion object {
+        fun statusWord(s: String) = when (s) { "online" -> "online"; "idle" -> "idle"; "dnd" -> "do not disturb"; else -> "offline" }
     }
 }

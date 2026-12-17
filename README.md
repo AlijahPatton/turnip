@@ -2,34 +2,42 @@
 
 experience discord in a new and safe way.
 
-A native Android app written in Kotlin (no WebView, no HTML), built from the turnip Canva mockup.
+A native Android app written in Kotlin (no WebView, no HTML), built from the turnip Canva design, plus a small server so phones can talk to each other.
 
-## What works
+## The app
 
-- **Welcome:** moving sound-wave background, wordmark, sign up / log in.
-- **Sign up:** username only (no email, phone or ID) plus the terms checkbox.
-- **Security key:** a 33-character key shown once, with copy and download. Continue unlocks after you save it.
-- **Security question:** picked after sign up; answering it later gives you a new key.
-- **Log in:** username + key, with "forgot your key?".
-- **Home:** side rail (home, profile, explore, add friend, settings), tabs for Currently Online, Currently Offline, Friends, Requests Sent and Received, and the yellow profile card with a mute toggle.
-- **Chat:** one-to-one messages. The built-in "turnip" helper friend replies so you can try it.
-- **Settings:** display name, security question, log out, delete account.
+- **Accounts:** username only (no email, phone or ID). A 33-character key is shown once at sign-up; a security question can give you a new one.
+- **Home:** side rail with home, your servers, explore, add a server and settings. Tabs for all, currently online, currently offline, friends, requests sent and received.
+- **Friends and DMs:** friend requests, block and unblock, profiles with a name, bio, picture and color.
+- **Servers:** create or join by invite, explore public servers, text and voice channels, server settings (name, description, icon, color, channels, members, invites).
+- **Chat:** replies, edits, deletes, pictures, @mentions, emoji, typing line.
+- **Voice:** voice channels with mute, deafen, speaker and a speaking ring.
+- **Settings:** account, appearance (color mode, black theme, text size, compact mode, avatar shape, reduce motion), chat, notifications, privacy, voice, connection, about.
+- **Color mode:** on gives the purple-and-green look and the color app icon; off gives the black-and-white look and the white turnip icon.
 
-## Privacy
+Fonts: Atkinson Hyperlegible, JetBrains Mono and Fira Code (logo), under the SIL Open Font License.
+Icons: Material Symbols Rounded, under the Apache License 2.0. See `licenses/`.
 
-turnip asks for no Android permissions. The key is never stored, only a salted SHA-256 hash.
-Everything is kept in the app's private storage on the phone.
+## The server
 
-## What it doesn't do yet
+`server/` is a Node.js WebSocket server (`/ws`). It keeps data in Postgres when `DATABASE_URL` is set, otherwise in a JSON file under `server/data/`.
 
-There's no server yet, so messages and friend requests only reach accounts made on the same phone.
-Real chatting between phones needs a backend; that's the next step.
+    cd server
+    npm install
+    node server.js        # listens on $PORT, default 8080
+    node test.js          # end-to-end checks
+
+`render.yaml` describes a free Render web service for it. Use a free Postgres (for example Neon) through `DATABASE_URL` so accounts survive restarts.
+
+In the app, set the server address on the welcome screen (the server button) or in Settings > connection.
 
 ## Build
 
-Push to GitHub and the **build turnip apk** workflow builds `app-debug.apk` as a download under the run's Artifacts.
-Locally, with Android Studio or the Android SDK: `./gradlew assembleDebug`.
+The **build turnip apk** workflow builds `app-debug.apk` under the run's Artifacts.
+Locally, with the Android SDK: `./gradlew assembleDebug`.
 
 Requires JDK 17. minSdk 23 (Android 6.0), targetSdk 34.
 
-Fonts: Poppins and Space Mono, both under the SIL Open Font License (see `licenses/`).
+## Not built yet
+
+Video and screen share. Voice and notifications work only while the app is open or running in the background.

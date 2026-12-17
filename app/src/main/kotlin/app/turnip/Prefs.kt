@@ -1,0 +1,88 @@
+package app.turnip
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+
+/** Settings kept on this phone. Account settings (profile, privacy) live on the server instead. */
+class Prefs private constructor(ctx: Context) {
+    private val sp: SharedPreferences = ctx.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private fun b(k: String, d: Boolean) = sp.getBoolean(k, d)
+    private fun s(k: String, d: String) = sp.getString(k, d) ?: d
+    fun set(k: String, v: Boolean) = sp.edit().putBoolean(k, v).apply()
+    fun set(k: String, v: String) = sp.edit().putString(k, v).apply()
+    fun bool(k: String, d: Boolean = false) = b(k, d)
+    fun str(k: String, d: String = "") = s(k, d)
+
+    // connection
+    var serverUrl: String
+        get() = s("server_url", DEFAULT_SERVER)
+        set(v) = set("server_url", v)
+    var token: String?
+        get() = sp.getString("token", null)
+        set(v) { sp.edit().putString("token", v).apply() }
+    var lastUser: String
+        get() = s("last_user", "")
+        set(v) = set("last_user", v)
+
+    // appearance
+    val colorMode get() = b("color_mode", false)
+    val theme get() = s("theme", "dark")               // dark | black
+    val textScale: Float get() = when (s("text_size", "normal")) { "small" -> 0.9f; "large" -> 1.12f; "huge" -> 1.25f; else -> 1f }
+    val compact get() = b("compact", false)
+    val time24 get() = b("time24", false)
+    val showAvatars get() = b("show_avatars", true)
+    val reduceMotion get() = b("reduce_motion", false)
+    val roundAvatars get() = b("round_avatars", true)
+
+    // chat
+    val enterSends get() = b("enter_sends", false)
+    val sendTyping get() = b("send_typing", true)
+    val showTyping get() = b("show_typing", true)
+    val showImages get() = b("show_images", true)
+    val confirmDelete get() = b("confirm_delete", true)
+    val showEdited get() = b("show_edited", true)
+
+    // notifications
+    val notifyDms get() = b("notify_dms", true)
+    val notifyMentions get() = b("notify_mentions", true)
+    val notifyAll get() = b("notify_all", false)
+    val notifyRequests get() = b("notify_requests", true)
+    val notifySound get() = b("notify_sound", true)
+    val notifyVibrate get() = b("notify_vibrate", true)
+    val notifyPreview get() = b("notify_preview", true)
+
+    // voice
+    val startMuted get() = b("start_muted", false)
+    val speakerphone get() = b("speakerphone", true)
+    val noiseSuppression get() = b("noise_suppression", true)
+    val echoCancel get() = b("echo_cancel", true)
+    val autoGain get() = b("auto_gain", true)
+    val keepScreenOn get() = b("keep_screen_on", true)
+
+    companion object {
+        /** Filled in once the turnip server has an address; until then the app asks for one. */
+        const val DEFAULT_SERVER = ""
+        @Volatile private var inst: Prefs? = null
+        fun get(ctx: Context): Prefs = inst ?: synchronized(this) { inst ?: Prefs(ctx).also { inst = it } }
+    }
+}
+
+/**
+ * Swaps the home screen icon. The manifest has two launcher entries pointing at the welcome screen:
+ * LauncherWhite (the plain white turnip) and LauncherColor (purple and green). Only one is enabled.
+ */
+object IconSwitcher {
+    private const val WHITE = "app.turnip.LauncherWhite"
+    private const val COLOR = "app.turnip.LauncherColor"
+
+    fun apply(ctx: Context, color: Boolean) {
+        val pm = ctx.packageManager
+        val on = ComponentName(ctx.packageName, if (color) COLOR else WHITE)
+        val off = ComponentName(ctx.packageName, if (color) WHITE else COLOR)
+        pm.setComponentEnabledSetting(on, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+        pm.setComponentEnabledSetting(off, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+    }
+}

@@ -4,41 +4,90 @@ Each version here becomes a GitHub release with the APK attached. The newest is 
 
 ## 0.5.0
 
-Calls, video, screen sharing, turnip's own emoji and stickers, sound packs, a photo editor and themes. This is the biggest update yet, and the app download is much bigger because of it.
+The biggest turnip update yet: calls, video, screen sharing, turnip's own emoji, moving sticker packs, sound packs, a photo editor, 8 themes and animated backgrounds.
 
-**Calls and video**
-- Call a friend from your DM: the phone and camera buttons at the top of the chat.
-- Incoming calls ring with turnip's ringtone and show a full call screen, even on the lock screen.
-- During a call: mute, camera on or off, flip camera, speaker, and share your screen.
-- Voice channels now have video too: turn on your camera or share your screen, and everyone in the channel sees it.
-- Video goes straight between phones, so it doesn't use the server's daily limit.
-- New settings > calls and video: who can call you, start with camera off, front or back camera, video quality.
+The download is now about 108 MB (it was 2.4 MB). Here's what takes up the space:
+- **Sticker packs:** 43 MB, 129 moving stickers.
+- **Calls and video:** 43 MB, the WebRTC engine for all 4 kinds of Android phone (most phones, older phones, and two kinds of tablet and Chromebook).
+- **turnip emoji:** 18 MB, 3,372 emoji pictures.
+- **Everything else:** about 4 MB, including turnip itself, the sounds and the fonts.
+
+**Voice and video calls**
+- Call a friend from your DM with the phone or camera button at the top of the chat.
+- Incoming calls ring with turnip's ringtone and open a full call screen, even on the lock screen.
+- Answer or decline in one tap. If you don't answer within 45 seconds, it shows as a missed call.
+- During a call: mute, turn your camera on or off, flip between the front and back camera, switch between speaker and earpiece, and hang up.
+- Their video fills the screen, and your own camera shows in a small window in the corner.
+- The call screen shows a timer once you're connected, and says why a call ended (declined, busy, no answer).
+- Calls go straight between phones, so they don't use the server's daily limit.
+
+**Screen sharing**
+- Share your screen in a call or a voice channel. Android asks first, and a notification shows while you share.
+- Switch between your camera and your screen at any time, without dropping the call.
+
+**Video in voice channels**
+- Voice channels now have camera and share-screen buttons.
+- Anyone with their camera or screen on shows as a video tile; everyone else keeps their avatar and speaking ring.
+- Speaker and flip camera moved into the ... menu to make room.
 
 **turnip emoji**
-- Every emoji now shows in turnip's own 3D style (Fluent Emoji), the same on every phone. Turn it off in settings > chat.
-- A new emoji picker with categories, search and your recent emoji.
+- Every emoji is drawn in turnip's own 3D style (Fluent Emoji), so it looks the same on every phone, even old ones.
+- Works in messages, big emoji messages, names and bios.
+- A new emoji picker: 9 categories, search by name, and your recent emoji first.
+- Hold an emoji in the picker to see its name.
+- Turn it off in settings > chat to use your phone's own emoji.
 
 **Sticker packs**
-- Six moving sticker packs come with the app: turnip faces, critters, snack time, hearts and hands, party and play, and sky and space.
-- They work in every DM and server, and they move in chat (settings > appearance > moving stickers).
+- Six moving sticker packs come with turnip: turnip faces, critters, snack time, hearts and hands, party and play, and sky and space.
+- They work in every DM and server (servers can still turn stickers off).
+- Each pack has its own tab in the sticker picker, next to your servers' stickers.
+- Stickers move in chat. Turn that off in settings > appearance > moving stickers.
 
 **Sounds**
-- Four sound packs: turnip, bubbles, retro and chimes, or no sounds.
-- Sounds for new messages, mentions, sending, people joining or leaving voice, and ringing.
-- New settings > sounds with a preview of each sound and a volume choice.
+- Four sound packs made for turnip: turnip (marimba), bubbles, retro (8-bit) and chimes. Or no sounds.
+- Sounds for new messages, mentions, sending a message, people joining or leaving your voice channel, pop-ups, ending a call, and ringing.
+- New settings > sounds: pick a pack, tap to hear each sound, pick soft, normal or loud, and turn each kind of sound on or off.
 
 **Photo editor**
-- Edit a picture before you send it, or before you set it as your profile picture, banner, server icon, emoji or sticker.
-- Crop (free, square or banner shape), rotate, flip, 8 filters, brightness, contrast and colour, drawing, text, and emoji or stickers on top. Undo any step.
-- Turn it off in settings > chat if you'd rather send pictures straight away.
+- Edit a picture before you send it, or before you set it as your profile picture, banner, server icon, server banner, emoji or sticker.
+- Crop: free, square or banner shape. Profile pictures and icons crop square, banners crop wide.
+- Rotate and flip.
+- 8 filters: mono, sepia, warm, cool, vivid, fade and turnip.
+- Brightness, contrast and colour sliders.
+- Draw with 9 colours and any brush size.
+- Add text, with an outline so it stays readable.
+- Put emoji and moving stickers on top. Drag to move, pinch to resize, hold to remove.
+- Undo any step.
+- Turn it off in settings > chat to send pictures straight away.
 
-**Themes and animated backgrounds**
+**Themes**
 - 8 app themes: dark grey, pure black, midnight blue, forest, plum, ocean, rose and sand.
-- Profiles and servers can have an animated background: the banner's colours and pattern drift slowly.
-- A new banner pattern: aurora.
+- Pick one in settings > appearance, from the list or the colour dots.
+
+**Animated backgrounds**
+- Profiles and servers can turn on an animated background: the banner's colours and pattern drift slowly. Banner pictures slowly zoom.
+- Turn it on in customize my profile, or in server settings > looks.
+- A new banner pattern: aurora, soft glowing bands of your two colours.
+- Turn animated backgrounds off for yourself in settings > appearance. They also stop when screen animations are off.
+
+**New settings**
+- Settings > calls and video: let friends call you, start video calls with the camera off, front or back camera first, video quality (low, normal or high), and how calls connect.
+- Settings > sounds: sound pack, volume and which sounds play.
+- Settings > chat: turnip emoji, and edit pictures before sending.
+- Settings > appearance: 8 themes, animated backgrounds and moving stickers.
+
+**Server**
+- The server now passes call and video set-up between phones, and only between friends who haven't blocked each other, or people in the same voice channel.
+- Limits on how often anyone can ring, so calls can't be used for spam.
+- Do not disturb and "let friends call me" off both show callers that you're busy.
 
 **Licenses**
-- Fluent Emoji (MIT, Microsoft), emoji-datasource (MIT), WebRTC (BSD) and stream-webrtc-android (Apache 2.0) are listed in settings > about, and their full license texts come with the app.
+- Fluent Emoji (MIT, Microsoft), emoji-datasource (MIT), WebRTC (BSD) and stream-webrtc-android (Apache 2.0) are listed in settings > about. Their full license texts come with the app.
+
+**Good to know**
+- Calls work on most networks. A few strict networks, like some schools and offices, block calls between phones; turnip can use a call relay for those once one is set up.
+- Calls, voice and notifications work while turnip is open or running in the background.
+- Videos can't be sent as chat messages yet.
 
 ## 0.4.0
 

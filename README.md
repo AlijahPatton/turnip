@@ -4,6 +4,8 @@ experience discord in a new and safe way.
 
 A native Android app written in Kotlin (no WebView, no HTML), built from the turnip Canva design, plus a small server so phones can talk to each other.
 
+**Latest: turnip 0.5.1** (APK about 108 MB, on the Releases page). It has text chat, servers, **voice and video calls, and screen sharing**.
+
 ## The app
 
 - **Accounts:** username only (no email, phone or ID). A 33-character key is shown once at sign-up; a security question can give you a new one.
@@ -11,8 +13,10 @@ A native Android app written in Kotlin (no WebView, no HTML), built from the tur
 - **Friends and DMs:** friend requests, block and unblock, profiles with a name, bio, picture and color.
 - **Servers:** create or join by invite, explore public servers, text and voice channels, server settings (name, description, icon, color, channels, members, invites).
 - **Chat:** replies, edits, deletes, pictures, @mentions, emoji, typing line.
-- **Voice:** voice channels with mute, deafen, speaker and a speaking ring, plus camera and screen sharing.
-- **Calls:** voice and video calls between friends, with screen sharing (WebRTC, phone to phone).
+- **Video calls:** voice and video calls between friends, from the call and camera buttons at the top of a DM. Switch between the front and back camera, mute, turn the camera off and on.
+- **Screen sharing:** share your phone's screen in a call or a voice channel (Android asks you to allow it each time).
+- **Voice channels:** talk in a server's voice channels with mute, deafen, speaker and a speaking ring, and turn on your camera or share your screen there too.
+- Calls go phone to phone with WebRTC, so the server only sets them up and never sees the video.
 - **Emoji and stickers:** every emoji drawn in turnip's own style (Fluent Emoji 3D), and six moving sticker packs built in.
 - **Sounds:** four sound packs made for turnip.
 - **Photo editor:** crop, rotate, filters, adjustments, drawing, text and stickers before sending or setting a picture.
@@ -51,4 +55,6 @@ Calls connect phone to phone using Cloudflare's and Google's public STUN servers
 
 ## Not built yet
 
-Voice, calls and notifications work only while the app is open or running in the background. Video can't be sent as a chat message.
+- Calls, voice and notifications work only while turnip is open or running in the background. A call can't ring a phone where turnip is fully closed.
+- You can make video *calls*, but you can't send a video file as a chat message yet (pictures only).
+- A few strict networks block phone-to-phone calls until the TURN relay above is set up.

@@ -123,6 +123,10 @@ function stop(p) {
     await a.call('ch_send', { cid: general.id, sticker: stk });
     const sm = await b.next(e => e.ev === 'ch_msg' && e.msg.sticker); assert.strictEqual(sm.msg.sticker.name, 'big_wave');
     assert.strictEqual((await a.call('asset', { id: emo })).data, 'ZW1vamkgcGljdHVyZQ=='); step('custom emojis and stickers');
+    const builtin = require('./builtin-stickers.json')[0];
+    await b.call('ch_send', { cid: general.id, sticker: builtin });
+    const bm = await a.next(e => e.ev === 'ch_msg' && e.msg.sticker && e.msg.sticker.id === builtin); assert(bm.msg.sticker.name);
+    await assert.rejects(b.call('ch_send', { cid: general.id, sticker: 't:faces/not_a_real_one' }), /isn't available/); step('turnip sticker packs');
     await a.call('ch_send', { cid: general.id, text: '@everyone owner ping' });
     const ping = await b.next(e => e.ev === 'ch_msg' && /owner ping/.test(e.msg.text)); assert(/^@everyone/.test(ping.msg.text));
     await a.call('server_update', { id: server.id, filter: ['badword'] });
@@ -153,6 +157,17 @@ function stop(p) {
     await a.call('voice_join', { cid: vc.id }); await b.call('voice_join', { cid: vc.id });
     a.ws.send(Buffer.alloc(320, 7));
     const au = await b.next(e => e.ev === 'audio'); assert.strictEqual(au.data[0], 5); assert.strictEqual(au.data.slice(1, 6).toString(), 'alice'); assert.strictEqual(au.data.length, 326); step('voice audio relayed');
+    await a.call('rtc', { room: 'vc:' + vc.id, to: 'bob', kind: 'offer', data: 'v=0 offer' });
+    const sig = await b.next(e => e.ev === 'rtc' && e.kind === 'offer'); assert.strictEqual(sig.from, 'alice'); assert.strictEqual(sig.data, 'v=0 offer');
+    await assert.rejects(a.call('rtc', { room: 'vc:' + vc.id, to: 'carol', kind: 'offer', data: 'x' }), /not both/); step('video setup passed only between voice members');
+    await a.call('rtc', { room: 'dm:alice|bob', to: 'bob', kind: 'ring', data: '{"video":true}' });
+    const ring = await b.next(e => e.ev === 'rtc' && e.kind === 'ring'); assert.strictEqual(ring.room, 'dm:alice|bob');
+    await b.call('rtc', { room: 'dm:alice|bob', to: 'alice', kind: 'accept' }); await a.next(e => e.ev === 'rtc' && e.kind === 'accept');
+    await assert.rejects(a.call('rtc', { room: 'dm:alice|bob', to: 'carol', kind: 'ring' }), /not your call/);
+    await assert.rejects(a.call('rtc', { room: 'dm:bob|carol', to: 'carol', kind: 'ring' }), /not your call/);
+    await assert.rejects(a.call('rtc', { room: 'dm:alice|bob', to: 'bob', kind: 'hack' }), /bad call/); step('calls only between people who can message');
+    const ice = await a.call('rtc_ice'); assert(ice.ice.length >= 1 && ice.relay === false); step('call setup works without a relay key');
+    const an = await a.call('profile', { anim: true }); assert.strictEqual(an.me.anim, true); await b.next(e => e.ev === 'profile' && e.user.u === 'alice' && e.user.anim); step('animated profile background');
     await b.call('voice_state', { deaf: true }); a.ws.send(Buffer.alloc(320, 7)); await sleep(200);
     assert(!b.events.some(e => e.ev === 'audio')); step('deafened user gets no audio');
 

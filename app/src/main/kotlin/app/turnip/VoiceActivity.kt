@@ -10,6 +10,9 @@ import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.content.Intent
+import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoTrack
 
 /** Page 8 of the design: a voice channel with everyone's avatar and the call controls along the bottom. */
 class VoiceActivity : BaseActivity() {
@@ -21,6 +24,9 @@ class VoiceActivity : BaseActivity() {
     private var speaker = true
     private val onState: (String) -> Unit = { t -> if (t == "voice" || t == "servers" || t == "profile") render() }
     private val onVoice: () -> Unit = { render() }
+    private val onRtc: () -> Unit = { render() }
+    /** Video views, kept between redraws so pictures don't blink. */
+    private val videos = HashMap<String, Pair<SurfaceViewRenderer, VideoTrack>>()
     private val pulse = object : Runnable {
         override fun run() {
             val now = System.currentTimeMillis()
@@ -51,17 +57,53 @@ class VoiceActivity : BaseActivity() {
 
     override fun onStart() {
         super.onStart()
-        State.listen(onState); Voice.listen(onVoice)
+        State.listen(onState); Voice.listen(onVoice); Rtc.listen(onRtc)
+        if (Voice.channelId == cid) Rtc.joinVideo(this, cid)
         render(); grid.post(pulse)
     }
 
-    override fun onStop() { super.onStop(); State.unlisten(onState); Voice.unlisten(onVoice); grid.removeCallbacks(pulse) }
+    override fun onStop() { super.onStop(); State.unlisten(onState); Voice.unlisten(onVoice); Rtc.unlisten(onRtc); grid.removeCallbacks(pulse) }
+
+    override fun onDestroy() {
+        for ((r, t) in videos.values) Rtc.release(r, t)
+        videos.clear()
+        super.onDestroy()
+    }
+
+    private fun videoOf(u: String): VideoTrack? =
+        if (!Rtc.videoRoom(cid)) null else if (u == State.myName) Rtc.localVideo else Rtc.remoteVideo(u)
+
+    /** The video view for [u] showing [t], made once and moved between redraws. */
+    private fun videoView(u: String, t: VideoTrack): SurfaceViewRenderer? {
+        val have = videos[u]
+        if (have != null && have.second === t) { (have.first.parent as? android.view.ViewGroup)?.removeView(have.first); return have.first }
+        val r = have?.first ?: Rtc.renderer(this, true) ?: return null
+        have?.second?.removeSink(r)
+        (r.parent as? android.view.ViewGroup)?.removeView(r)
+        t.addSink(r); videos[u] = r to t
+        return r
+    }
+
+    private fun camera() {
+        if (Rtc.camOn) { Rtc.stopCamera(); return }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAM); return }
+        Rtc.joinVideo(this, cid)?.let { toast(it); return }
+        Rtc.startCamera(this)?.let { toast(it) }
+    }
+
+    @Deprecated("framework callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == CallActivity.REQ_SHARE) {
+            if (resultCode == RESULT_OK && data != null) { Rtc.joinVideo(this, cid); Rtc.startShare(this, data) } else toast("screen sharing cancelled")
+        }
+    }
 
     private fun joinNow() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC); return
         }
-        Voice.join(this, cid) { err -> if (err != null) toast(err) }
+        Voice.join(this, cid) { err -> if (err != null) toast(err) else Rtc.joinVideo(this, cid) }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -69,6 +111,9 @@ class VoiceActivity : BaseActivity() {
         if (requestCode == REQ_MIC) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) joinNow()
             else toast("turnip needs the microphone for voice chat")
+        }
+        if (requestCode == REQ_CAM) {
+            if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) camera() else toast("turnip needs the camera for video")
         }
     }
 
@@ -81,6 +126,7 @@ class VoiceActivity : BaseActivity() {
         val here = Voice.channelId == cid
 
         grid.removeAllViews(); avatars.clear()
+        for (u in videos.keys.toList()) if (videoOf(u) == null) { val (r, t) = videos.remove(u)!!; Rtc.release(r, t) }
         val cellW = (resources.displayMetrics.widthPixels - dp(24)) / 2
         if (people.isEmpty()) {
             val v = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(16), dp(60), dp(16), dp(16)) }
@@ -95,7 +141,14 @@ class VoiceActivity : BaseActivity() {
             val big = people.size <= 2
             val av = AvatarView(this).apply { this.user = user; isClickable = true; setOnClickListener { Sheets.profile(this@VoiceActivity, u) } }
             avatars[u] = av
-            tile.addView(av, lp(dp(if (big) 110 else 76), dp(if (big) 110 else 76)))
+            val vt = videoOf(u)
+            val vv = vt?.let { videoView(u, it) }
+            if (vv != null) {
+                tile.setPadding(dp(6), dp(6), dp(6), dp(10))
+                vv.setMirror(u == State.myName && Rtc.camOn && !Rtc.sharing && Rtc.front)
+                val w = if (people.size == 1) cellW * 2 - dp(24) else cellW - dp(24)
+                tile.addView(vv, lp(w, w * 4 / 3))
+            } else tile.addView(av, lp(dp(if (big) 110 else 76), dp(if (big) 110 else 76)))
             val nameRow = horizontal().apply { gravity = Gravity.CENTER }
             nameRow.addView(label(user.name, 14f, Fonts.bold(this)).apply { setSingleLine() }, lp(WRAP, WRAP))
             val m = if (u == State.myName) Voice.muted else Voice.remoteMuted[u] == true
@@ -112,7 +165,7 @@ class VoiceActivity : BaseActivity() {
 
         controls.removeAllViews()
         fun ctl(res: Int, desc: String, bg: Int, fg: Int = Palette.WHITE, f: () -> Unit) {
-            controls.addView(iconButton(res, desc, fg, 26, 58) { f() }.apply { background = pressable(oval(bg)) }, lp(dp(58), dp(58)).margins(l = dp(7), r = dp(7)))
+            controls.addView(iconButton(res, desc, fg, 24, 50) { f() }.apply { background = pressable(oval(bg)) }, lp(dp(50), dp(50)).margins(l = dp(4), r = dp(4)))
         }
         if (!here) {
             val join = primaryButton(if (Voice.active) "switch to this voice chat" else "join voice")
@@ -126,16 +179,21 @@ class VoiceActivity : BaseActivity() {
             Voice.setMuted(!Voice.muted)
         }
         ctl(if (Voice.deafened) R.drawable.ic_headset_off else R.drawable.ic_headphones, if (Voice.deafened) "undeafen" else "deafen", if (Voice.deafened) Palette.WHITE else Palette.PANEL_HI, if (Voice.deafened) Palette.BLACK else Palette.WHITE) { Voice.setDeafened(!Voice.deafened) }
-        ctl(R.drawable.ic_volume_up, if (speaker) "use earpiece" else "use speaker", if (speaker) Palette.PANEL_HI else Palette.CHIP) {
-            speaker = !speaker; Voice.setSpeaker(speaker); toast(if (speaker) "speaker on" else "earpiece"); render()
+        ctl(if (Rtc.camOn) R.drawable.ic_videocam else R.drawable.ic_videocam_off, if (Rtc.camOn) "turn camera off" else "turn camera on", if (Rtc.camOn) Palette.WHITE else Palette.PANEL_HI, if (Rtc.camOn) Palette.BLACK else Palette.WHITE) { camera() }
+        ctl(if (Rtc.sharing) R.drawable.ic_stop_screen_share else R.drawable.ic_screen_share, if (Rtc.sharing) "stop sharing" else "share screen", if (Rtc.sharing) Palette.WHITE else Palette.PANEL_HI, if (Rtc.sharing) Palette.BLACK else Palette.WHITE) {
+            if (Rtc.call != Rtc.Call.NONE) toast("you're in a call") else CallActivity.share(this)
         }
         ctl(R.drawable.ic_more_vert, "more", Palette.PANEL_HI) {
-            dialog().setItems(arrayOf("invite people", "voice settings")) { _, i ->
-                if (i == 0) { s.invite?.let { code -> (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("invite", code)); toast("invite code copied") } }
+            val items = arrayListOf("invite people", "voice settings", if (speaker) "use earpiece" else "use speaker")
+            if (Rtc.camOn) items.add("flip camera")
+            dialog().setItems(items.toTypedArray()) { _, i ->
+                if (i == 2) { speaker = !speaker; Voice.setSpeaker(speaker); toast(if (speaker) "speaker on" else "earpiece"); render() }
+                else if (i == 3) Rtc.flipCamera()
+                else if (i == 0) { s.invite?.let { code -> (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("invite", code)); toast("invite code copied") } }
                 else startActivity(android.content.Intent(this, SettingsActivity::class.java).putExtra("section", "voice"))
             }.show()
         }
     }
 
-    companion object { private const val REQ_MIC = 21 }
+    companion object { private const val REQ_MIC = 21; private const val REQ_CAM = 22 }
 }

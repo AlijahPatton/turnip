@@ -8,6 +8,14 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- message notifications (Android 13 and up asks once) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- video calls, asked for only when you turn your camera on -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- screen sharing: Android shows its own "start recording or casting?" box first -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <application
         android:allowBackup="false"
@@ -70,6 +78,9 @@
         <activity android:name=".ServerSettingsActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EditProfileActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".OwnerActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".CallActivity" android:screenOrientation="portrait" android:launchMode="singleTask" android:showWhenLocked="true" android:turnScreenOn="true" />
+        <activity android:name=".PhotoEditorActivity" android:screenOrientation="portrait" />
+        <service android:name=".ScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <activity android:name=".SettingsActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

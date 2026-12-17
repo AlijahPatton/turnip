@@ -61,9 +61,11 @@ object Notifier {
     private fun hushed(p: Prefs) = State.statusPref == "dnd" || p.inQuietHours()
 
     /** While turnip is open, messages show as turnip's own pop-up banner instead of a phone notification. */
-    private fun inApp(p: Prefs, title: String, text: String, from: User, open: (BaseActivity) -> Unit): Boolean {
+    private fun inApp(p: Prefs, title: String, text: String, from: User, sound: String = "message", open: (BaseActivity) -> Unit): Boolean {
         if (!p.inAppBanners || Popup.current == null) return false
-        Popup.message(title, text, from, open); return true
+        Popup.message(title, text, from, open)
+        Popup.current?.let { Sounds.play(it, sound) }
+        return true
     }
 
     fun dm(ctx: Context, from: User, m: Msg) {
@@ -77,7 +79,7 @@ object Notifier {
         val p = Prefs.get(ctx); if (hushed(p)) return
         if ((p.serverMuted(s.id) || p.channelMuted(ch.id)) && !mention) return
         if (!(p.notifyAll || (mention && p.notifyMentions))) return
-        if (inApp(p, "${from.name} in #${ch.name}", body(ctx, m), from) { it.startActivity(ChatActivity.channelIntent(it, ch.id)) }) return
+        if (inApp(p, "${from.name} in #${ch.name}", body(ctx, m), from, if (mention) "mention" else "message") { it.startActivity(ChatActivity.channelIntent(it, ch.id)) }) return
         post(ctx, ("ch" + ch.id).hashCode(), "${from.name} in #${ch.name}", (if (p.notifyPreview) "${s.name}: " else "") + body(ctx, m),
             ChatActivity.channelIntent(ctx, ch.id), CH_MSG)
     }

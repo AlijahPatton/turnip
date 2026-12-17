@@ -32,11 +32,13 @@ class SettingsActivity : BaseActivity() {
 
     private val sections = listOf(
         "account" to Triple(R.drawable.ic_person, "my account", "profile, key, security question, sign out"),
-        "appearance" to Triple(R.drawable.ic_palette, "appearance", "color mode, app icon, theme, text size"),
+        "appearance" to Triple(R.drawable.ic_palette, "appearance", "color mode, app icon, 8 themes, text size, animations"),
         "chat" to Triple(R.drawable.ic_chat, "chat", "sending, typing, pictures, timestamps"),
         "notifications" to Triple(R.drawable.ic_notifications, "notifications", "what pings you and how"),
         "privacy" to Triple(R.drawable.ic_shield, "privacy & safety", "status, friend requests, messages, blocked"),
         "voice" to Triple(R.drawable.ic_headphones, "voice", "mic, speaker, noise and echo"),
+        "calls" to Triple(R.drawable.ic_videocam, "calls and video", "who can call you, camera, video quality"),
+        "sounds" to Triple(R.drawable.ic_music_note, "sounds", "sound pack, volume, ringing"),
         "advanced" to Triple(R.drawable.ic_code, "advanced", "developer mode, saved pictures"),
         "connection" to Triple(R.drawable.ic_dns, "connection", "status and reconnect"),
         "about" to Triple(R.drawable.ic_info, "about", "version, licenses, terms"),
@@ -53,6 +55,8 @@ class SettingsActivity : BaseActivity() {
             "notifications" -> notifications()
             "privacy" -> privacy()
             "voice" -> voice()
+            "calls" -> calls()
+            "sounds" -> sounds()
             "connection" -> connection()
             "advanced" -> advanced()
             "about" -> about()
@@ -177,7 +181,19 @@ class SettingsActivity : BaseActivity() {
             preview.addView(v, lp(WRAP, WRAP).margins(l = dp(8), r = dp(8)))
         }
         c.addView(preview, lp())
-        c.choice(R.drawable.ic_dark_mode, "theme", "theme", "dark", listOf("dark" to "dark grey", "black" to "pure black (saves battery)")) { Palette.apply(this); recreate() }
+        c.choice(R.drawable.ic_dark_mode, "theme", "theme", "dark", Palette.THEMES.map { it.id to it.name }) { Palette.apply(this); recreate() }
+        val sw = horizontal().apply { gravity = Gravity.CENTER; setPadding(dp(10), dp(2), dp(10), dp(14)) }
+        for (th in Palette.THEMES) {
+            val on = th.id == Palette.themeId
+            sw.addView(View(this).apply {
+                background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(th.panelHi, th.black)).apply {
+                    shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(dp(if (on) 3 else 1), if (on) Palette.ACCENT else Palette.DIVIDER)
+                }
+                contentDescription = th.name; isClickable = true
+                setOnClickListener { prefs.set("theme", th.id); Palette.apply(this@SettingsActivity); recreate() }
+            }, lp(dp(30), dp(30)).margins(l = dp(4), r = dp(4)))
+        }
+        c.addView(sw, lp())
         header("text and layout")
         val t = card()
         t.choice(R.drawable.ic_format_size, "text size", "text_size", "normal", listOf("small" to "small", "normal" to "normal", "large" to "large", "huge" to "huge")) { recreate() }
@@ -189,6 +205,8 @@ class SettingsActivity : BaseActivity() {
         header("motion")
         val mo = card()
         mo.choice(R.drawable.ic_celebration, "screen animations", "motion", "turnip", listOf("turnip" to "turnip (springy)", "quick" to "quick fades", "off" to "off")) { recreate() }
+        mo.toggle(R.drawable.ic_motion_photos_on, "animated backgrounds", "profile and server banners that are set to move", "animate_banners", true)
+        mo.toggle(R.drawable.ic_sticker, "moving stickers", "turnip's sticker packs play in chat", "animate_stickers", true)
         header("people and servers")
         val ps = card()
         ps.toggle(R.drawable.ic_image, "show banners", "profile and server banners", "show_banners", true)
@@ -209,9 +227,11 @@ class SettingsActivity : BaseActivity() {
         r.toggle(R.drawable.ic_edit, "show (edited) on changed messages", null, "show_edited", true)
         header("emojis, stickers and links")
         val e = card()
+        e.toggle(R.drawable.ic_mood, "turnip emoji", "show every emoji in turnip's own 3D style, the same on every phone", "turnip_emoji", true)
         e.toggle(R.drawable.ic_mood, "server emojis", "show :name: as the server's picture", "custom_emojis", true)
         e.toggle(R.drawable.ic_mood, "big emoji", "messages that are only emoji show larger", "big_emoji", true)
         e.toggle(R.drawable.ic_sticker, "show stickers", null, "show_stickers", true)
+        e.toggle(R.drawable.ic_add_photo_alternate, "edit pictures before sending", "crop, filters, text and stickers. also for avatars, icons and banners", "photo_editor", true)
         e.toggle(R.drawable.ic_link, "tappable invite links", "turnip invite links in chat open a join popup", "invite_links", true)
     }
 
@@ -296,6 +316,44 @@ class SettingsActivity : BaseActivity() {
         body.addView(label("changes apply the next time you join a voice chat. voice works while turnip is open.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(10)))
     }
 
+    private fun calls() {
+        header("calls")
+        val c = card()
+        c.toggle(R.drawable.ic_call, "let friends call me", "when off, or when you're on do not disturb, calls show you as busy", "allow_calls", true)
+        c.toggle(R.drawable.ic_videocam_off, "start video calls with camera off", null, "call_camera_off", false)
+        c.toggle(R.drawable.ic_cameraswitch, "use the front camera first", null, "front_camera", true)
+        header("video")
+        val v = card()
+        v.choice(R.drawable.ic_aspect_ratio, "video quality", "video_quality", "normal", listOf("low" to "low (saves data)", "normal" to "normal", "high" to "high (720p)"))
+        v.item(R.drawable.ic_videocam, "camera permission", "allow turnip to use the camera") {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        }
+        header("how calls connect")
+        val h = card()
+        h.item(R.drawable.ic_dns, if (Rtc.relay) "call relay: on" else "call relay: not set up",
+            if (Rtc.relay) "calls go through a relay when a network blocks direct connections." else "calls connect phone to phone. a few strict networks (some schools and offices) may block them.")
+        body.addView(label("video and screen sharing go straight between phones, so they don't use the server's limits. calls work while turnip is open.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(10)))
+    }
+
+    private fun sounds() {
+        header("sound pack")
+        val p = card()
+        p.choice(R.drawable.ic_music_note, "sound pack", "sound_pack", "turnip", Sounds.PACKS) { Sounds.preload(this); Sounds.play(this, "message") }
+        val row = horizontal().apply { setPadding(dp(12), dp(4), dp(12), dp(12)) }
+        for (n in listOf("message", "mention", "sent", "join", "popup")) row.addView(label(n, 12.5f, Fonts.bold(this), Palette.TEXT_DIM).apply {
+            setPadding(dp(10), dp(7), dp(10), dp(7)); background = pressable(rounded(Palette.CHIP, dp(14).toFloat())); isClickable = true
+            setOnClickListener { Sounds.play(this@SettingsActivity, n) }
+        }, lp(WRAP, WRAP).margins(r = dp(6)))
+        p.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, lp())
+        p.choice(R.drawable.ic_volume_up, "volume", "sound_volume", "normal", listOf("soft" to "soft", "normal" to "normal", "loud" to "loud")) { Sounds.play(this, "message") }
+        header("play a sound when")
+        val w = card()
+        w.toggle(R.drawable.ic_send, "i send a message", null, "sound_sent", true)
+        w.toggle(R.drawable.ic_headphones, "people join or leave my voice chat", null, "sound_voice", true)
+        w.toggle(R.drawable.ic_call, "a call rings", null, "sound_calls", true)
+        body.addView(label("message sounds play while turnip is open. phone notifications use your phone's notification sound.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(10)))
+    }
+
     private fun connection() {
         header("server")
         val c = card()
@@ -343,7 +401,12 @@ class SettingsActivity : BaseActivity() {
                 "Fira Code: SIL Open Font License 1.1, Nikita Prokopov and the Fira Code authors.\n\n" +
                 "Material Symbols (Rounded): Apache License 2.0, Google.\n\n" +
                 "OkHttp and Okio: Apache License 2.0, Square.\n\n" +
-                "the full license texts are in the licenses folder of the source code."
+                "Fluent Emoji (turnip emoji and sticker art): MIT License, Microsoft Corporation. packaged by LobeHub (MIT).\n\n" +
+                "emoji-datasource (emoji names and order): MIT License, Cal Henderson.\n\n" +
+                "WebRTC (calls, video and screen sharing): BSD 3-Clause License, the WebRTC project authors.\n\n" +
+                "stream-webrtc-android: Apache License 2.0, Stream.io.\n\n" +
+                "turnip's sound packs were made for turnip.\n\n" +
+                "the full license texts come with the app and are in the licenses folder of the source code."
             ).setPositiveButton("ok", null).show()
         }
     }

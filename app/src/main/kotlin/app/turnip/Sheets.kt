@@ -58,7 +58,7 @@ object Sheets {
 
         // banner with the picture overlapping its bottom edge
         val head = FrameLayout(a)
-        head.addView(BannerView(a).apply { set(u.theme, u.pattern, u.banner, u.u); radiusTop = radius }, flp(MATCH, a.dp(118)))
+        head.addView(BannerView(a).apply { set(u.theme, u.pattern, u.banner, u.u, u.anim); radiusTop = radius }, flp(MATCH, a.dp(118)))
         head.addView(handle(a), flp(a.dp(40), a.dp(5), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = a.dp(8) })
         val ring = FrameLayout(a).apply { background = oval(shade(c[0], 0.42f)); setPadding(a.dp(5), a.dp(5), a.dp(5), a.dp(5)) }
         ring.addView(AvatarView(a).apply { user = u; showStatus = true; overrideStatus = if (me) State.statusPref else null }, flp(MATCH, MATCH))

@@ -66,6 +66,7 @@ object Voice {
     fun leave() {
         if (channelId == null) return
         Net.call("voice_leave")
+        Rtc.leaveVideo()
         stop(); channelId = null; serverId = null; fire()
     }
 

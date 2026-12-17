@@ -7,7 +7,7 @@ const { createHub, VERSION } = require('./core');
 
 const PORT = Number(process.env.PORT || 8080);
 const store = new Store();
-const hub = createHub(store);
+const hub = createHub(store, { TURN_KEY_ID: process.env.TURN_KEY_ID, TURN_KEY_TOKEN: process.env.TURN_KEY_TOKEN });
 
 const server = http.createServer((req, res) => {
   if (req.url === '/' || req.url === '/health') { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('turnip server ' + VERSION + ' ok\n'); return; }

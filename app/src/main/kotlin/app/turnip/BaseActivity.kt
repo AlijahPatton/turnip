@@ -34,6 +34,7 @@ abstract class BaseActivity : Activity() {
         window.statusBarColor = Palette.BLACK
         window.navigationBarColor = Palette.BLACK
         Net.init(this)
+        Sounds.preload(this); EmojiSet.warm(this)
         if (needsAccount && prefs.token == null) { goWelcome(); return }
         if (prefs.token != null) Net.connect(this)
     }

@@ -24,28 +24,45 @@ import android.widget.TextView
  * color mode (purple and green accents, or plain white) and theme (dark grey, or pure black).
  */
 object Palette {
-    private var pureBlack = false
+    /** One app theme: the surfaces behind everything. Accents still follow color mode. */
+    class Theme(val id: String, val name: String, val bgEnd: Int, val card: Int, val cardBorder: Int, val rail: Int, val panel: Int,
+                val panelHi: Int, val chip: Int, val chipOn: Int, val field: Int, val divider: Int, val black: Int = 0xFF000000.toInt())
+    private fun c(v: Long) = v.toInt()
+    /** dark and black are turnip's own; the rest tint the greys with a colour. */
+    val THEMES = listOf(
+        Theme("dark", "dark grey", c(0xFF2B2B2B), c(0xFF1A1A1A), c(0xFF5A5A5A), c(0xFF1E1E1E), c(0xFF2E2E2E), c(0xFF3A3A3A), c(0xFF1C1C1C), c(0xFF5C5C5C), c(0xFF0E0E0E), c(0xFF444444)),
+        Theme("black", "pure black (saves battery)", c(0xFF000000), c(0xFF0A0A0A), c(0xFF333333), c(0xFF0A0A0A), c(0xFF101010), c(0xFF1C1C1C), c(0xFF151515), c(0xFF3A3A3A), c(0xFF161616), c(0xFF222222)),
+        Theme("midnight", "midnight blue", c(0xFF1B2440), c(0xFF111829), c(0xFF3D4D78), c(0xFF0F1526), c(0xFF1E2842), c(0xFF2A3658), c(0xFF151C31), c(0xFF3B4A75), c(0xFF0B1020), c(0xFF2E3A5C), c(0xFF070B16)),
+        Theme("forest", "forest", c(0xFF1F2E1E), c(0xFF131D13), c(0xFF44603F), c(0xFF111A10), c(0xFF213120), c(0xFF2D432B), c(0xFF172416), c(0xFF46663F), c(0xFF0C140B), c(0xFF314A2E), c(0xFF060B06)),
+        Theme("plum", "plum (turnip purple)", c(0xFF2B1D3A), c(0xFF1C1326), c(0xFF5A4277), c(0xFF181021), c(0xFF2C1F3B), c(0xFF3B2A50), c(0xFF21172D), c(0xFF5B437A), c(0xFF120C1A), c(0xFF433058), c(0xFF0B0711)),
+        Theme("ocean", "ocean", c(0xFF143036), c(0xFF0D2024), c(0xFF2F6670), c(0xFF0B1B1F), c(0xFF163339), c(0xFF1F4750), c(0xFF10262B), c(0xFF2C6670), c(0xFF07161A), c(0xFF24525B), c(0xFF040D10)),
+        Theme("rose", "rose", c(0xFF3A1D29), c(0xFF26131B), c(0xFF77425A), c(0xFF211018), c(0xFF3A1F2B), c(0xFF502B3C), c(0xFF2C1721), c(0xFF7A435C), c(0xFF190B12), c(0xFF58304A), c(0xFF10070B)),
+        Theme("sand", "sand", c(0xFF3A3224), c(0xFF262016), c(0xFF6E6046), c(0xFF211C13), c(0xFF3A3224), c(0xFF4D4330), c(0xFF2C261A), c(0xFF6E6046), c(0xFF19150D), c(0xFF574B35), c(0xFF0F0C07)),
+    )
+    private var t = THEMES[0]
     var colorMode = false
         private set
+    val themeId get() = t.id
 
     fun apply(ctx: Context) {
         val p = Prefs.get(ctx)
         colorMode = p.colorMode
-        pureBlack = p.theme == "black"
+        t = THEMES.firstOrNull { it.id == p.theme } ?: THEMES[0]
     }
 
-    const val BLACK = 0xFF000000.toInt()
+    /** the darkest colour of the theme: pure black for dark and black, a deep tint for the others */
+    val BLACK get() = t.black
     const val WHITE = 0xFFFFFFFF.toInt()
-    val BG_END get() = if (pureBlack) 0xFF000000.toInt() else 0xFF2B2B2B.toInt()
-    val CARD get() = if (pureBlack) 0xFF0A0A0A.toInt() else 0xFF1A1A1A.toInt()
-    val CARD_BORDER get() = if (pureBlack) 0xFF333333.toInt() else 0xFF5A5A5A.toInt()
-    val RAIL get() = if (pureBlack) 0xFF0A0A0A.toInt() else 0xFF1E1E1E.toInt()
-    val PANEL get() = if (pureBlack) 0xFF101010.toInt() else 0xFF2E2E2E.toInt()
-    val PANEL_HI get() = if (pureBlack) 0xFF1C1C1C.toInt() else 0xFF3A3A3A.toInt()
-    val CHIP get() = if (pureBlack) 0xFF151515.toInt() else 0xFF1C1C1C.toInt()
-    val CHIP_ON get() = if (pureBlack) 0xFF3A3A3A.toInt() else 0xFF5C5C5C.toInt()
-    val FIELD get() = if (pureBlack) 0xFF161616.toInt() else 0xFF0E0E0E.toInt()
-    val DIVIDER get() = if (pureBlack) 0xFF222222.toInt() else 0xFF444444.toInt()
+    val BG_END get() = t.bgEnd
+    val CARD get() = t.card
+    val CARD_BORDER get() = t.cardBorder
+    val RAIL get() = t.rail
+    val PANEL get() = t.panel
+    val PANEL_HI get() = t.panelHi
+    val CHIP get() = t.chip
+    val CHIP_ON get() = t.chipOn
+    val FIELD get() = t.field
+    val DIVIDER get() = t.divider
     const val TEXT_DIM = 0xFFB5B5B5.toInt()
     const val TEXT_MUTED = 0xFF8A8A8A.toInt()
     // the purple and green from the turnip icon

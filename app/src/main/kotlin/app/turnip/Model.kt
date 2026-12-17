@@ -30,6 +30,7 @@ data class User(
     val pattern: String = "plain",
     val badges: List<String> = emptyList(),
     val suspended: Boolean = false,
+    val anim: Boolean = false,
 ) {
     val online get() = status != "offline"
     val isOwner get() = "owner" in badges
@@ -38,7 +39,7 @@ data class User(
             o.getString("u"), o.str("name") ?: o.getString("u"), o.optString("bio", ""), o.optString("color", "#9CA3AF"),
             o.str("avatar"), o.optString("status", "offline"), o.optBoolean("bot", false), o.optLong("since", 0),
             o.optString("pronouns", ""), o.str("banner"), o.theme(), o.optString("pattern", "plain"),
-            o.optJSONArray("badges")?.strings() ?: emptyList(), o.optBoolean("suspended", false),
+            o.optJSONArray("badges")?.strings() ?: emptyList(), o.optBoolean("suspended", false), o.optBoolean("anim", false),
         )
     }
 }
@@ -137,6 +138,7 @@ data class Server(
     val perms: Set<String> = emptySet(),
     val publicProblems: List<String> = emptyList(),
     val invites: List<Invite> = emptyList(),
+    val anim: Boolean = false,
 ) {
     fun onlineCount() = members.count { it.status != "offline" }
     fun can(p: String) = p in perms
@@ -174,6 +176,7 @@ data class Server(
                 (o.optJSONArray("perms")?.strings() ?: emptyList()).toSet(),
                 o.optJSONArray("publicProblems")?.strings() ?: emptyList(),
                 o.optJSONArray("invites")?.objects()?.map { Invite(it.getString("code"), it.optString("by"), it.optInt("uses"), it.optInt("max"), it.optLong("expires")) } ?: emptyList(),
+                o.optBoolean("anim", false),
             )
         }
     }

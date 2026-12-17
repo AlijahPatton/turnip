@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.LinearGradient
+import android.graphics.RadialGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -26,7 +27,7 @@ import kotlin.math.sin
  */
 object Looks {
     val GREY = listOf("#5C5C5C", "#2B2B2B")
-    val PATTERNS = listOf("plain" to "plain", "stripes" to "stripes", "dots" to "dots", "waves" to "waves", "grid" to "grid", "diagonal" to "lines", "stars" to "stars")
+    val PATTERNS = listOf("plain" to "plain", "stripes" to "stripes", "dots" to "dots", "waves" to "waves", "grid" to "grid", "diagonal" to "lines", "stars" to "stars", "aurora" to "aurora")
     /** Ready-made colour pairs for the pickers. The first is the default grey. */
     val PRESETS = listOf(
         listOf("#5C5C5C", "#2B2B2B"), listOf("#F2C400", "#1A1A1A"), listOf("#A080C2", "#1B1426"), listOf("#8BB678", "#101A0C"),
@@ -117,6 +118,11 @@ class BannerView(ctx: Context) : View(ctx) {
     private var pictureId: String? = null
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val showBanners = Prefs.get(ctx).showBanners
+    /** An animated background: the pattern drifts slowly while it's on screen. */
+    var anim = false; set(v) { field = v; invalidate() }
+    private val moving get() = anim && Prefs.get(context).animBanners
+    /** Seconds, for the animation. */
+    private val t get() = if (moving) (android.os.SystemClock.uptimeMillis() % 3_600_000L) / 1000f else 0f
 
     fun banner(id: String?) {
         if (id == pictureId) return
@@ -126,8 +132,10 @@ class BannerView(ctx: Context) : View(ctx) {
         Assets.get(context, id) { b -> if (pictureId == id) picture = b }
     }
 
-    fun set(theme: List<String>?, pattern: String, banner: String?, seed: String = "") {
-        this.theme = theme; this.pattern = pattern; this.seed = seed; banner(banner)
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); invalidate() }
+
+    fun set(theme: List<String>?, pattern: String, banner: String?, seed: String = "", anim: Boolean = false) {
+        this.theme = theme; this.pattern = pattern; this.seed = seed; this.anim = anim; banner(banner)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -137,11 +145,17 @@ class BannerView(ctx: Context) : View(ctx) {
         }
         canvas.save(); canvas.clipPath(path)
         val c = Looks.colors(theme)
-        paint.shader = LinearGradient(0f, 0f, w, h, c[0], c[1], Shader.TileMode.CLAMP)
+        val tt = t
+        if (moving) {
+            val a = tt * 0.35f
+            val cx = w / 2; val cy = h / 2; val r = maxOf(w, h) / 2
+            paint.shader = LinearGradient(cx - cos(a) * r, cy - sin(a) * r, cx + cos(a) * r, cy + sin(a) * r, c[0], c[1], Shader.TileMode.CLAMP)
+        } else paint.shader = LinearGradient(0f, 0f, w, h, c[0], c[1], Shader.TileMode.CLAMP)
         canvas.drawRect(0f, 0f, w, h, paint); paint.shader = null
         val pic = picture
         if (pic != null) {
-            val sc = maxOf(w / pic.width, h / pic.height)
+            val zoom = if (moving) 1.04f + 0.04f * sin(tt * 0.25f) else 1f
+            val sc = maxOf(w / pic.width, h / pic.height) * zoom
             val dw = pic.width * sc; val dh = pic.height * sc
             canvas.drawBitmap(pic, null, RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), paint)
         } else drawPattern(canvas, w, h, c)
@@ -150,9 +164,11 @@ class BannerView(ctx: Context) : View(ctx) {
             canvas.drawRect(0f, 0f, w, h, paint); paint.shader = null
         }
         canvas.restore()
+        if (moving && isAttachedToWindow && isShown) postInvalidateDelayed(33)
     }
 
     private fun drawPattern(canvas: Canvas, w: Float, h: Float, c: IntArray) {
+        val t = t
         val rnd = java.util.Random(seed.hashCode().toLong())
         val ink = colorWithAlpha(c[1], 150)
         val light = colorWithAlpha(c[0], 110)
@@ -162,7 +178,7 @@ class BannerView(ctx: Context) : View(ctx) {
             "stripes" -> { // bold diagonal stripes, like the yellow and black banner in the design
                 paint.color = ink
                 val sw = 26 * u
-                var x = -h
+                var x = -h - 2 * sw + (t * 14 * u) % (sw * 2)
                 while (x < w + h) {
                     canvas.drawPath(Path().apply { moveTo(x, h); lineTo(x + sw, h); lineTo(x + sw + h, 0f); lineTo(x + h, 0f); close() }, paint)
                     x += sw * 2
@@ -170,7 +186,7 @@ class BannerView(ctx: Context) : View(ctx) {
             }
             "dots" -> {
                 paint.color = ink; val gap = 18 * u
-                var y = gap / 2; var row = 0
+                var y = gap / 2 - gap * 2 + (t * 8 * u) % (gap * 2); var row = 0
                 while (y < h + gap) { var x = if (row % 2 == 0) gap / 2 else gap; while (x < w + gap) { canvas.drawCircle(x, y, 3.2f * u, paint); x += gap }; y += gap; row++ }
             }
             "waves" -> {
@@ -178,19 +194,20 @@ class BannerView(ctx: Context) : View(ctx) {
                 var y = 10 * u
                 while (y < h + 20 * u) {
                     val p = Path(); p.moveTo(0f, y)
-                    var x = 0f; while (x <= w) { p.lineTo(x, y + sin(x / (22 * u)) * 6 * u); x += 4 * u }
+                    var x = 0f; while (x <= w) { p.lineTo(x, y + sin(x / (22 * u) + t * 1.6f) * 6 * u); x += 4 * u }
                     canvas.drawPath(p, paint); y += 16 * u
                 }
                 paint.style = Paint.Style.FILL
             }
             "grid" -> {
                 paint.color = ink; val gap = 22 * u
-                var x = 0f; while (x < w) { canvas.drawRect(x, 0f, x + u, h, paint); x += gap }
-                var y = 0f; while (y < h) { canvas.drawRect(0f, y, w, y + u, paint); y += gap }
+                val off = (t * 6 * u) % gap
+                var x = off - gap; while (x < w) { canvas.drawRect(x, 0f, x + u, h, paint); x += gap }
+                var y = off - gap; while (y < h) { canvas.drawRect(0f, y, w, y + u, paint); y += gap }
             }
             "diagonal" -> {
                 paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.5f * u; paint.color = ink
-                var x = -h; while (x < w) { canvas.drawLine(x, h, x + h, 0f, paint); x += 12 * u }
+                var x = -h - 12 * u + (t * 10 * u) % (12 * u); while (x < w) { canvas.drawLine(x, h, x + h, 0f, paint); x += 12 * u }
                 paint.style = Paint.Style.FILL
             }
             "stars" -> {
@@ -198,12 +215,27 @@ class BannerView(ctx: Context) : View(ctx) {
                 for (i in 0 until n) {
                     val x = rnd.nextFloat() * w; val y = rnd.nextFloat() * h; val r = (2 + rnd.nextFloat() * 5) * u
                     paint.color = if (i % 3 == 0) light else ink
+                    if (t > 0f) paint.alpha = (paint.alpha * (0.55f + 0.45f * sin(t * (1.2f + (i % 5) * 0.3f) + i))).toInt().coerceIn(0, 255)
                     canvas.drawPath(star(x, y, r), paint)
                 }
+            }
+            "aurora" -> { // soft glowing bands of the two colours drifting across
+                for (i in 0 until 4) {
+                    val col = if (i % 2 == 0) c[0] else c[1]
+                    val bx = w * (0.15f + 0.25f * i + 0.12f * sin(t * (0.3f + i * 0.07f) + i * 1.7f))
+                    val by = h * (0.5f + 0.35f * cos(t * (0.25f + i * 0.05f) + i))
+                    val r = maxOf(w, h) * (0.32f + 0.06f * i)
+                    paint.shader = RadialGradient(bx, by, r, colorWithAlpha(lighten(col), 150), colorWithAlpha(col, 0), Shader.TileMode.CLAMP)
+                    canvas.drawCircle(bx, by, r, paint)
+                }
+                paint.shader = null
             }
             else -> {}
         }
     }
+
+    private fun lighten(c: Int): Int = android.graphics.Color.rgb(
+        (android.graphics.Color.red(c) + 255) / 2, (android.graphics.Color.green(c) + 255) / 2, (android.graphics.Color.blue(c) + 255) / 2)
 
     private fun star(cx: Float, cy: Float, r: Float): Path = Path().apply {
         for (i in 0 until 10) {

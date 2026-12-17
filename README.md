@@ -11,12 +11,19 @@ A native Android app written in Kotlin (no WebView, no HTML), built from the tur
 - **Friends and DMs:** friend requests, block and unblock, profiles with a name, bio, picture and color.
 - **Servers:** create or join by invite, explore public servers, text and voice channels, server settings (name, description, icon, color, channels, members, invites).
 - **Chat:** replies, edits, deletes, pictures, @mentions, emoji, typing line.
-- **Voice:** voice channels with mute, deafen, speaker and a speaking ring.
-- **Settings:** account, appearance (color mode, black theme, text size, compact mode, avatar shape, reduce motion), chat, notifications, privacy, voice, connection, about.
+- **Voice:** voice channels with mute, deafen, speaker and a speaking ring, plus camera and screen sharing.
+- **Calls:** voice and video calls between friends, with screen sharing (WebRTC, phone to phone).
+- **Emoji and stickers:** every emoji drawn in turnip's own style (Fluent Emoji 3D), and six moving sticker packs built in.
+- **Sounds:** four sound packs made for turnip.
+- **Photo editor:** crop, rotate, filters, adjustments, drawing, text and stickers before sending or setting a picture.
+- **Settings:** account, appearance (color mode, 8 themes, animated backgrounds, text size, compact mode, avatar shape, reduce motion), chat, notifications, privacy, voice, connection, about.
 - **Color mode:** on gives the purple-and-green look and the color app icon; off gives the black-and-white look and the white turnip icon.
 
 Fonts: Atkinson Hyperlegible, JetBrains Mono and Fira Code (logo), under the SIL Open Font License.
-Icons: Material Symbols Rounded, under the Apache License 2.0. See `licenses/`.
+Icons: Material Symbols Rounded, under the Apache License 2.0.
+Emoji and sticker art: Fluent Emoji by Microsoft, MIT License. Emoji names: emoji-datasource, MIT License.
+Calls: WebRTC (BSD 3-Clause) through stream-webrtc-android (Apache License 2.0). See `licenses/`.
+`tools/build_art.py` and `tools/make_sounds.py` rebuild the emoji, sticker and sound files.
 
 ## The server
 
@@ -38,6 +45,10 @@ Locally, with the Android SDK: `./gradlew assembleDebug`.
 
 Requires JDK 17. minSdk 23 (Android 6.0), targetSdk 34.
 
+## Calls and the relay
+
+Calls connect phone to phone using Cloudflare's and Google's public STUN servers. A few strict networks block that. For those, the server can hand out Cloudflare TURN relay addresses: make a TURN key in the Cloudflare dashboard (Realtime > TURN), then add `TURN_KEY_ID` and `TURN_KEY_TOKEN` as Actions secrets. The deploy workflow passes them to the Worker. Cloudflare's first 1,000 GB a month of relay traffic is free, then $0.05 per GB.
+
 ## Not built yet
 
-Video and screen share. Voice and notifications work only while the app is open or running in the background.
+Voice, calls and notifications work only while the app is open or running in the background. Video can't be sent as a chat message.

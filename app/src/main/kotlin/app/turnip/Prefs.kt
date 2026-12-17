@@ -28,7 +28,9 @@ class Prefs private constructor(ctx: Context) {
 
     // appearance
     val colorMode get() = b("color_mode", false)
-    val theme get() = s("theme", "dark")               // dark | black
+    val theme get() = s("theme", "dark")               // dark | black | midnight | forest | plum | ocean | rose | sand
+    /** moving banner backgrounds on profiles and servers that have them on */
+    val animBanners get() = b("animate_banners", true) && motion != "off"
     val textScale: Float get() = when (s("text_size", "normal")) { "small" -> 0.9f; "large" -> 1.12f; "huge" -> 1.25f; else -> 1f }
     val compact get() = b("compact", false)
     val time24 get() = b("time24", false)
@@ -52,6 +54,29 @@ class Prefs private constructor(ctx: Context) {
     val showStickers get() = b("show_stickers", true)
     val bigEmoji get() = b("big_emoji", true)
     val inviteLinks get() = b("invite_links", true)
+    /** draw emoji with turnip's own emoji set instead of the phone's */
+    val turnipEmoji get() = b("turnip_emoji", true)
+    val animateStickers get() = b("animate_stickers", true) && motion != "off"
+    /** open the photo editor after picking a picture */
+    val photoEditor get() = b("photo_editor", true)
+    /** The emoji picked most recently, newest first (up to 24). */
+    val recentEmoji: List<String> get() = s("recent_emoji", "").split('\u0001').filter { it.isNotEmpty() }
+    fun addRecentEmoji(e: String) = set("recent_emoji", (listOf(e) + recentEmoji.filter { it != e }).take(24).joinToString("\u0001"))
+
+    // sounds
+    /** turnip | bubbles | retro | chimes | off */
+    val soundPack get() = s("sound_pack", "turnip")
+    val soundVolume: Float get() = when (s("sound_volume", "normal")) { "soft" -> 0.35f; "loud" -> 1f; else -> 0.65f }
+    val soundSent get() = b("sound_sent", true)
+    val soundVoice get() = b("sound_voice", true)
+    val soundCalls get() = b("sound_calls", true)
+
+    // calls
+    /** low | normal | high */
+    val videoQuality get() = s("video_quality", "normal")
+    val callCameraOff get() = b("call_camera_off", false)
+    val frontCamera get() = b("front_camera", true)
+    val allowCalls get() = b("allow_calls", true)
 
     // notifications
     val notifyDms get() = b("notify_dms", true)

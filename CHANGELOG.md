@@ -2,6 +2,44 @@
 
 Each version here becomes a GitHub release with the APK attached. The newest is at the top.
 
+## 0.5.0
+
+Calls, video, screen sharing, turnip's own emoji and stickers, sound packs, a photo editor and themes. This is the biggest update yet, and the app download is much bigger because of it.
+
+**Calls and video**
+- Call a friend from your DM: the phone and camera buttons at the top of the chat.
+- Incoming calls ring with turnip's ringtone and show a full call screen, even on the lock screen.
+- During a call: mute, camera on or off, flip camera, speaker, and share your screen.
+- Voice channels now have video too: turn on your camera or share your screen, and everyone in the channel sees it.
+- Video goes straight between phones, so it doesn't use the server's daily limit.
+- New settings > calls and video: who can call you, start with camera off, front or back camera, video quality.
+
+**turnip emoji**
+- Every emoji now shows in turnip's own 3D style (Fluent Emoji), the same on every phone. Turn it off in settings > chat.
+- A new emoji picker with categories, search and your recent emoji.
+
+**Sticker packs**
+- Six moving sticker packs come with the app: turnip faces, critters, snack time, hearts and hands, party and play, and sky and space.
+- They work in every DM and server, and they move in chat (settings > appearance > moving stickers).
+
+**Sounds**
+- Four sound packs: turnip, bubbles, retro and chimes, or no sounds.
+- Sounds for new messages, mentions, sending, people joining or leaving voice, and ringing.
+- New settings > sounds with a preview of each sound and a volume choice.
+
+**Photo editor**
+- Edit a picture before you send it, or before you set it as your profile picture, banner, server icon, emoji or sticker.
+- Crop (free, square or banner shape), rotate, flip, 8 filters, brightness, contrast and colour, drawing, text, and emoji or stickers on top. Undo any step.
+- Turn it off in settings > chat if you'd rather send pictures straight away.
+
+**Themes and animated backgrounds**
+- 8 app themes: dark grey, pure black, midnight blue, forest, plum, ocean, rose and sand.
+- Profiles and servers can have an animated background: the banner's colours and pattern drift slowly.
+- A new banner pattern: aurora.
+
+**Licenses**
+- Fluent Emoji (MIT, Microsoft), emoji-datasource (MIT), WebRTC (BSD) and stream-webrtc-android (Apache 2.0) are listed in settings > about, and their full license texts come with the app.
+
 ## 0.4.0
 
 A big one: make turnip yours, run your server your way, and a lot more settings.

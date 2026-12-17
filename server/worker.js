@@ -37,7 +37,7 @@ export class Hub extends DurableObject {
       save: (k, getter) => { const v = getter(); if (v === undefined) storage.delete(k); else storage.put(k, v); },
       remove: (k) => { storage.delete(k); },
       get: (k) => storage.get(k),
-    });
+    }, { TURN_KEY_ID: env.TURN_KEY_ID, TURN_KEY_TOKEN: env.TURN_KEY_TOKEN });
     ctx.blockConcurrencyWhile(async () => {
       const all = [];
       for (const prefix of ['user:', 'server:', 'conv:', 'meta:']) for (const e of await storage.list({ prefix })) all.push(e);

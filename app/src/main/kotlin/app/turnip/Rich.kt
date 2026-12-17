@@ -139,6 +139,7 @@ object Rich {
                 override fun updateDrawState(ds: TextPaint) { ds.color = Palette.ACCENT; ds.isUnderlineText = false; ds.isFakeBoldText = true }
             }, m.range.first, m.range.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        if (p.turnipEmoji) EmojiSet.decorate(ctx, sb, (tv.textSize * if (big) 2.2f else 1.3f).toInt())
         tv.text = sb
         Linkify.addLinks(tv, Linkify.WEB_URLS)
         if (p.inviteLinks && invite.containsMatchIn(text)) tv.movementMethod = LinkMovementMethod.getInstance()

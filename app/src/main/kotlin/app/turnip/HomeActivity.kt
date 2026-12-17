@@ -269,7 +269,7 @@ class HomeActivity : BaseActivity() {
     private fun buildServer(s: Server) {
         val col = vertical()
         val headBox = FrameLayout(this)
-        headBox.addView(BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id); fadeBottom = true }, flp(MATCH, MATCH))
+        headBox.addView(BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id, s.anim); fadeBottom = true }, flp(MATCH, MATCH))
         val banner = vertical().apply { setPadding(dp(16), dp(64), dp(12), dp(14)) }
         headBox.addView(banner, flp(MATCH, WRAP))
         val nameRow = horizontal()

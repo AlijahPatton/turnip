@@ -7,7 +7,11 @@
 const crypto = require('node:crypto');
 const { Buffer } = require('node:buffer');
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
+// turnip's own sticker packs ship inside the app; ids look like "t:pack/name".
+const BUILTIN_STICKERS = new Set(require('./builtin-stickers.json'));
+const RTC_KINDS = ['ring', 'accept', 'decline', 'busy', 'end', 'offer', 'answer', 'ice', 'media'];
+const STUN = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 const USER_RE = /^[a-z0-9._]{3,20}$/;
 const HEX_RE = /^#[0-9A-Fa-f]{6}$/;
 const EMOJI_RE = /^[a-z0-9_]{2,24}$/;
@@ -33,9 +37,9 @@ const DEFAULT_PERMS = ['send_messages', 'attach_files', 'use_stickers', 'speak',
 // Random looks for new servers: two colours and a banner pattern.
 const THEMES = [['#F2C400', '#1A1A1A'], ['#A080C2', '#1B1426'], ['#8BB678', '#101A0C'], ['#EF4444', '#1F0A0A'], ['#3B82F6', '#0B1530'],
   ['#14B8A6', '#06201D'], ['#EC4899', '#250A18'], ['#F59E0B', '#24170A'], ['#9D74E0', '#F2C400'], ['#22C55E', '#0E1E14'], ['#FFFFFF', '#2B2B2B']];
-const PATTERNS = ['stripes', 'dots', 'waves', 'grid', 'diagonal', 'stars', 'plain'];
+const PATTERNS = ['stripes', 'dots', 'waves', 'grid', 'diagonal', 'stars', 'plain', 'aurora'];
 
-function createHub(store) {
+function createHub(store, env = {}) {
 const users = new Map();     // username -> user record
 const servers = new Map();   // server id -> server record
 const convs = new Map();     // conversation id -> [messages]
@@ -106,7 +110,7 @@ function pub(name) {
   const u = users.get(name);
   if (!u) return { u: name, name: name, deleted: true, status: 'offline', badges: [] };
   return { u: u.u, name: u.name, bio: u.bio || '', pronouns: u.pronouns || '', color: u.color || '#9CA3AF', avatar: u.avatar || null,
-    banner: u.banner || null, theme: u.theme || null, pattern: u.pattern || 'plain',
+    banner: u.banner || null, theme: u.theme || null, pattern: u.pattern || 'plain', anim: !!u.anim,
     status: shownStatus(name), bot: name === BOT, since: u.created, badges: badgesOf(u), suspended: !!u.suspended };
 }
 function send(c, obj) { try { c.send(JSON.stringify(obj)); } catch (_) {} }
@@ -156,7 +160,7 @@ function serverPub(s, viewer) {
   const perms = [...permsOf(s, viewer)];
   const mod = perms.includes('manage_server') || perms.includes('kick') || perms.includes('ban');
   return { id: s.id, name: s.name, desc: s.desc || '', color: s.color || '#F2C400', icon: s.icon || null,
-    banner: s.banner || null, theme: s.theme || null, pattern: s.pattern || 'stripes', created: s.created || 0,
+    banner: s.banner || null, theme: s.theme || null, pattern: s.pattern || 'stripes', anim: !!s.anim, created: s.created || 0,
     owner: s.owner, isPublic: !!s.isPublic && !s.unlisted, nsfw: !!s.nsfw, verification: s.verification || 'none',
     rules: s.rules || '', welcome: s.welcome || null, filter: mod ? (s.filter || []) : undefined,
     invite: perms.includes('create_invite') ? s.invite : undefined,
@@ -197,6 +201,7 @@ async function withImg(m) {
 }
 // Stickers a person may send: those of every server they're in.
 function stickerFor(name, id) {
+  if (id.startsWith('t:')) return BUILTIN_STICKERS.has(id) ? { id, name: id.slice(id.indexOf('/') + 1).replace(/_/g, ' ') } : null;
   for (const s of memberServers(name)) { const st = (s.stickers || []).find(x => x.id === id); if (st) return st; }
   return null;
 }
@@ -207,7 +212,7 @@ function makeMsg(from, p, s) {
   if (p.img && !img) fail('that picture is too big');
   let sticker = null;
   if (p.sticker) {
-    const st = stickerFor(from, str(p.sticker, 20)); if (!st) fail('that sticker isn\'t available');
+    const st = stickerFor(from, str(p.sticker, 60)); if (!st) fail('that sticker isn\'t available');
     if (s && !can(s, from, 'use_stickers')) fail('you can\'t use stickers here');
     sticker = { id: st.id, name: st.name };
   }
@@ -403,6 +408,7 @@ H.profile = authed((c, p, u) => {
   if (p.pattern !== undefined) { if (!PATTERNS.includes(p.pattern)) fail('bad pattern'); u.pattern = p.pattern; }
   if (p.avatar !== undefined) { if (p.avatar === null) u.avatar = null; else if (typeof p.avatar === 'string' && p.avatar.length <= MAX_AVATAR) u.avatar = p.avatar; else fail('that picture is too big'); }
   if (p.banner !== undefined) setBanner(u, p.banner);
+  if (p.anim !== undefined) u.anim = !!p.anim;
   saveUser(u); broadcastProfile(u.u); return { me: H.me(c) };
 });
 H.set_status = authed((c, p, u) => {
@@ -472,13 +478,16 @@ H.sync = authed((c, p, u) => {
 
 // direct messages
 function msgLimit(u) { limit('user:' + u.u + ':msg', 40, 20000, 'you\'re sending messages too fast'); }
+function dmCheck(u, o, what) {
+  if ((o.blocked || []).includes(u.u) || (u.blocked || []).includes(o.u)) fail('you can\'t ' + what + ' this person');
+  const friends = has(u.rel, o.u) && u.rel[o.u] === 'friend';
+  const pd = o.privacy?.dms || 'friends';
+  if (!friends && !(pd === 'everyone' || (pd === 'servers' && shareServer(u.u, o.u)))) fail('you need to be friends to ' + what + ' them');
+}
 H.dm_send = authed((c, p, u) => {
   msgLimit(u);
   const to = str(p.to, 40); const o = users.get(to); if (!o || o.suspended || to === u.u) fail('no such user');
-  if ((o.blocked || []).includes(u.u) || (u.blocked || []).includes(to)) fail('you can\'t message this person');
-  const friends = has(u.rel, to) && u.rel[to] === 'friend';
-  const pd = o.privacy?.dms || 'friends';
-  if (!friends && !(pd === 'everyone' || (pd === 'servers' && shareServer(u.u, to)))) fail('you need to be friends to message them');
+  dmCheck(u, o, 'message');
   const m = addMessage(dmId(u.u, to), makeMsg(u.u, p, null));
   emit(u.u, { ev: 'dm', with: to, msg: m }); emit(to, { ev: 'dm', with: u.u, msg: m });
   if (to === BOT) botReply(u.u, m.text);
@@ -594,6 +603,7 @@ H.server_update = authed((c, p, u) => {
   if (p.randomLook) { const t = pick(THEMES); s.theme = [...t]; s.color = t[0]; s.pattern = pick(PATTERNS.slice(0, 6)); dropAsset(s.banner); s.banner = null; }
   if (p.icon !== undefined) { if (p.icon === null || (typeof p.icon === 'string' && p.icon.length <= MAX_AVATAR)) s.icon = p.icon; else fail('that picture is too big'); }
   if (p.banner !== undefined) setBanner(s, p.banner);
+  if (p.anim !== undefined) s.anim = !!p.anim;
   if (p.verification !== undefined) { if (!['none', 'low', 'medium', 'high'].includes(p.verification)) fail('bad level'); s.verification = p.verification; audit(s, u.u, 'set verification to ' + p.verification); }
   if (p.nsfw !== undefined) { s.nsfw = !!p.nsfw; if (s.nsfw) s.isPublic = false; audit(s, u.u, s.nsfw ? 'marked the server NSFW' : 'unmarked NSFW'); }
   if (p.welcome !== undefined) {
@@ -866,6 +876,43 @@ function relayAudio(c, data) {
     for (const o of sockets.get(other) || []) if (o.voice === c.voice && !o.deaf && !(o.busy && o.busy())) { try { o.send(out); } catch (_) {} }
   }
 }
+
+// Video calls and screen sharing. Phones talk to each other directly (WebRTC); the server only
+// passes the setup notes between them, and only between people who are allowed to reach each other.
+H.rtc = authed((c, p, u) => {
+  limit('user:' + u.u + ':rtc', 900, 60000, 'slow down');
+  const kind = str(p.kind, 12); if (!RTC_KINDS.includes(kind)) fail('bad call signal');
+  const room = str(p.room, 40), to = str(p.to, 40);
+  const data = p.data == null ? null : String(p.data);
+  if (data && data.length > 16000) fail('call signal too big');
+  if (to === u.u) fail('bad call signal');
+  if (room.startsWith('dm:')) {
+    const pair = room.slice(3).split('|');
+    if (pair.length !== 2 || !pair.includes(u.u) || !pair.includes(to) || dmId(pair[0], pair[1]) !== room) fail('not your call');
+    const o = users.get(to); if (!o || o.suspended || to === BOT) fail('you can\'t call this person');
+    if (kind === 'ring') { limit('user:' + u.u + ':ring', 12, 60000, 'too many calls, wait a bit'); dmCheck(u, o, 'call'); }
+    else if ((o.blocked || []).includes(u.u) || (u.blocked || []).includes(to)) fail('you can\'t call this person');
+  } else if (room.startsWith('vc:')) {
+    const set = voice.get(room.slice(3));
+    if (!set || !set.has(u.u) || !set.has(to)) fail('you\'re not both in that voice channel');
+    if (c.voice !== room.slice(3)) fail('join the voice channel on this device first');
+  } else fail('not your call');
+  emit(to, { ev: 'rtc', from: u.u, room, kind, data });
+  return {};
+});
+// Ways for two phones to find each other. A relay (TURN) is only used when the server owner has added a
+// Cloudflare TURN key; without one, calls still work on most networks through STUN.
+H.rtc_ice = authed(async (c, p, u) => {
+  limit('user:' + u.u + ':ice', 20, 60000);
+  if (env.TURN_KEY_ID && env.TURN_KEY_TOKEN && typeof fetch === 'function') {
+    try {
+      const r = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(env.TURN_KEY_ID) + '/credentials/generate-ice-servers', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + env.TURN_KEY_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ ttl: 6 * 3600 }) });
+      if (r.ok) { const j = await r.json(); const list = Array.isArray(j.iceServers) ? j.iceServers : j.iceServers ? [j.iceServers] : null; if (list) return { ice: list, relay: true }; }
+    } catch (_) {}
+  }
+  return { ice: STUN, relay: false };
+});
 
 // ---------- connection plumbing ----------
 function detach(c) {

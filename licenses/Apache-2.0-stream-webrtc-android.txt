@@ -1,0 +1,2 @@
+stream-webrtc-android 1.3.10 (WebRTC packaged for Android): Apache License 2.0, Copyright 2014-2023 Stream.io Inc.
+The full Apache License 2.0 text is in Apache-2.0-material-symbols.txt (same license).

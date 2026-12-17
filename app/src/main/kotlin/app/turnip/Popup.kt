@@ -166,7 +166,7 @@ object Popup {
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val box = a.vertical().apply { background = rounded(Palette.PANEL, a.dp(22).toFloat(), Palette.CARD_BORDER, a.dp(1)) }
         if (banner != null) {
-            box.addView(BannerView(a).apply { set(banner.theme, banner.pattern, banner.banner, banner.id); radiusTop = a.dp(22).toFloat() }, lp(MATCH, a.dp(96)))
+            box.addView(BannerView(a).apply { set(banner.theme, banner.pattern, banner.banner, banner.id, banner.anim); radiusTop = a.dp(22).toFloat() }, lp(MATCH, a.dp(96)))
         }
         val inner = a.vertical().apply { setPadding(a.dp(20), a.dp(18), a.dp(20), a.dp(18)) }
         if (badge != null) inner.addView(a.icon(badge, Palette.YELLOW, 30, 40), lp(a.dp(40), a.dp(40)).margins(b = a.dp(6)))

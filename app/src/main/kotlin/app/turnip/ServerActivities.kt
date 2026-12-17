@@ -151,7 +151,7 @@ class ExploreActivity : BaseActivity() {
                     banner = o.str("banner"), theme = o.theme(), pattern = o.optString("pattern", "stripes"))
                 val card = vertical().apply { background = rounded(Palette.PANEL, dp(16).toFloat()) }
                 val top = FrameLayout(this)
-                top.addView(BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id); radiusTop = dp(16).toFloat() }, flp(MATCH, dp(84)))
+                top.addView(BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id, s.anim); radiusTop = dp(16).toFloat() }, flp(MATCH, dp(84)))
                 val ring = FrameLayout(this).apply { background = rounded(Palette.PANEL, dp(18).toFloat()); setPadding(dp(4), dp(4), dp(4), dp(4)) }
                 ring.addView(ServerIconView(this).apply { server = s }, flp(MATCH, MATCH))
                 top.addView(ring, flp(dp(60), dp(60), Gravity.TOP or Gravity.START).apply { topMargin = dp(52); leftMargin = dp(12) })
@@ -271,7 +271,7 @@ class ServerSettingsActivity : BaseActivity() {
     // ---- menu ----
     private fun menu(s: Server) {
         val head = FrameLayout(this)
-        head.addView(BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id); radiusTop = dp(16).toFloat(); radiusBottom = dp(16).toFloat() }, flp(MATCH, dp(110)))
+        head.addView(BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id, s.anim); radiusTop = dp(16).toFloat(); radiusBottom = dp(16).toFloat() }, flp(MATCH, dp(110)))
         val hr = horizontal().apply { setPadding(dp(12), 0, dp(12), dp(12)); gravity = Gravity.BOTTOM }
         hr.addView(ServerIconView(this).apply { server = s }, lp(dp(56), dp(56)))
         val ht = vertical()
@@ -354,7 +354,7 @@ class ServerSettingsActivity : BaseActivity() {
 
     // ---- looks ----
     private fun looks(s: Server) {
-        val preview = BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id); radiusTop = dp(16).toFloat(); radiusBottom = dp(16).toFloat() }
+        val preview = BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id, s.anim); radiusTop = dp(16).toFloat(); radiusBottom = dp(16).toFloat() }
         body.addView(preview, lp(MATCH, dp(120)).margins(t = dp(10)))
         note("every new server starts with a random look. change it here, or roll a new random one.")
         val btns = horizontal()
@@ -364,7 +364,9 @@ class ServerSettingsActivity : BaseActivity() {
         if (s.banner != null) body.addView(linkText("remove banner picture").apply { setOnClickListener { update("banner" to null) } }, lp())
         var theme: List<String> = s.theme ?: listOf(s.color, "#1A1A1A"); var pat = s.pattern
         body.addView(lookPicker(s.theme, s.pattern) { t, p -> theme = t ?: Looks.GREY; pat = p; preview.theme = theme; preview.pattern = p }, lp().margins(t = dp(10)))
-        body.addView(primaryButton("save looks").apply { setOnClickListener { update("theme" to JSONArray(theme), "pattern" to pat) { toast("looks saved", Popup.Kind.OK) } } }, lp().margins(t = dp(16)))
+        var anim = s.anim
+        toggle(R.drawable.ic_motion_photos_on, "animated background", "the banner's colours and pattern move slowly.", anim) { anim = it; preview.anim = it }
+        body.addView(primaryButton("save looks").apply { setOnClickListener { update("theme" to JSONArray(theme), "pattern" to pat, "anim" to anim) { toast("looks saved", Popup.Kind.OK) } } }, lp().margins(t = dp(16)))
     }
 
     // ---- invites ----
@@ -660,11 +662,13 @@ class ServerSettingsActivity : BaseActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
-        when (requestCode) {
+        val aspect = when (requestCode) { 32 -> "banner"; 31, 41, 42 -> "square"; else -> "free" }
+        if (requestCode in listOf(31, 32, 41, 42) && PhotoEditorActivity.maybeEdit(this, requestCode, uri, aspect)) return
+        when (if (requestCode >= 1000) requestCode - 1000 else requestCode) {
             31 -> Images.encode(this, uri, 256, 110_000)?.let { update("icon" to it) } ?: toast("couldn't use that picture", Popup.Kind.ERROR)
             32 -> Images.encode(this, uri, 960, 290_000)?.let { b -> update("banner" to b) { toast("banner saved", Popup.Kind.OK) } } ?: toast("couldn't use that picture", Popup.Kind.ERROR)
             41, 42 -> {
-                val sticker = requestCode == 42
+                val sticker = requestCode % 1000 == 42
                 val b64 = Images.encode(this, uri, if (sticker) 320 else 128, if (sticker) 240_000 else 78_000, png = true)
                 if (b64 == null) { toast("couldn't use that picture", Popup.Kind.ERROR); return }
                 prompt(if (sticker) "name this sticker" else "name this emoji", "name", mono = true, message = "2 to 24 letters, numbers or _", ok = "add") { n ->
@@ -720,6 +724,7 @@ class EditProfileActivity : BaseActivity() {
     private var color = "#9CA3AF"
     private var theme: List<String>? = null
     private var pattern = "plain"
+    private var anim = false
     private var banner: String? = null
     private var bannerChanged = false
     private lateinit var previewBanner: BannerView
@@ -737,7 +742,7 @@ class EditProfileActivity : BaseActivity() {
         if (prefs.token == null) return
         val me = State.me ?: run { finish(); return }
         base = me
-        avatar = me.avatar; color = me.color; theme = me.theme; pattern = me.pattern
+        avatar = me.avatar; color = me.color; theme = me.theme; pattern = me.pattern; anim = me.anim
         val root = vertical().apply { setBackgroundColor(Palette.BLACK) }
         val save = label("save", 15f, Fonts.bold(this), Palette.ACCENT).apply { setPadding(dp(12), dp(8), dp(12), dp(8)); isClickable = true }
         root.addView(topBar("customize profile", save), lp())
@@ -748,7 +753,7 @@ class EditProfileActivity : BaseActivity() {
         // live preview: the profile card and the profile bar
         val card = vertical().apply { background = rounded(Palette.PANEL, dp(18).toFloat()) }
         val head = FrameLayout(this)
-        previewBanner = BannerView(this).apply { set(theme, pattern, me.banner, me.u); radiusTop = dp(18).toFloat() }
+        previewBanner = BannerView(this).apply { set(theme, pattern, me.banner, me.u, anim); radiusTop = dp(18).toFloat() }
         head.addView(previewBanner, flp(MATCH, dp(100)))
         val ring = FrameLayout(this).apply { background = oval(Palette.PANEL); setPadding(dp(4), dp(4), dp(4), dp(4)) }
         previewAvatar = AvatarView(this).apply { user = me }
@@ -777,6 +782,15 @@ class EditProfileActivity : BaseActivity() {
         pickerBox = FrameLayout(this)
         body.addView(pickerBox, lp())
         buildPicker()
+        body.addView(horizontal().apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(10), dp(8), dp(10)); background = rounded(Palette.PANEL, dp(12).toFloat())
+            addIcon(icon(R.drawable.ic_motion_photos_on, Palette.WHITE, 20, 26), 26)
+            addView(vertical().apply {
+                addView(label("animated background", 15f, Fonts.bold(this@EditProfileActivity)), lp())
+                addView(label("your banner's colours and pattern move slowly.", 12.5f, Fonts.regular(this@EditProfileActivity), Palette.TEXT_MUTED), lp())
+            }, lp(0, WRAP, 1f).margins(l = dp(10)))
+            addView(Switch(this@EditProfileActivity).apply { isChecked = anim; setOnCheckedChangeListener { _, v -> anim = v; previewBanner.anim = v } }, lp(WRAP, WRAP))
+        }, lp().margins(t = dp(10), b = dp(4)))
         body.addView(linkText("reset to turnip grey").apply { gravity = Gravity.START; setOnClickListener { theme = null; pattern = "plain"; buildPicker(); redraw() } }, lp())
 
         section(body, "picture")
@@ -809,7 +823,7 @@ class EditProfileActivity : BaseActivity() {
             if (bio.text.length > 190) { toast("your bio is too long", Popup.Kind.WARN); return@setOnClickListener }
             save.isEnabled = false; save.alpha = 0.5f
             val args = mutableListOf<Pair<String, Any?>>("name" to name.text.toString(), "bio" to bio.text.toString(), "pronouns" to pronouns.text.toString().trim(),
-                "color" to color, "avatar" to avatar, "theme" to theme?.let { JSONArray(it) }, "pattern" to pattern)
+                "color" to color, "avatar" to avatar, "theme" to theme?.let { JSONArray(it) }, "pattern" to pattern, "anim" to anim)
             if (bannerChanged) args.add("banner" to banner)
             Net.call("profile", *args.toTypedArray()) { d, err ->
                 save.isEnabled = true; save.alpha = 1f
@@ -846,6 +860,8 @@ class EditProfileActivity : BaseActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
         if (resultCode != RESULT_OK) return
+        if ((requestCode == 51 || requestCode == 52) && PhotoEditorActivity.maybeEdit(this, requestCode, uri, if (requestCode == 52) "banner" else "square")) return
+        val requestCode = requestCode % 1000
         if (requestCode == 51) {
             val b64 = Images.encode(this, uri, 320, 110_000)
             if (b64 == null) toast("couldn't use that picture", Popup.Kind.ERROR) else { avatar = b64; redraw() }

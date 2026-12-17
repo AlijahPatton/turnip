@@ -71,6 +71,8 @@ class ChatActivity : BaseActivity() {
         if (cid != null) {
             top.addIcon(iconButton(R.drawable.ic_group, "members") { State.serverOfChannel(cid!!)?.let { Sheets.members(this, it) } })
         } else {
+            top.addIcon(iconButton(R.drawable.ic_call, "voice call") { call(false) })
+            top.addIcon(iconButton(R.drawable.ic_videocam, "video call") { call(true) })
             top.addIcon(iconButton(R.drawable.ic_person, "profile") { Sheets.profile(this, dmWith!!) })
         }
         top.addIcon(iconButton(R.drawable.ic_search, "search") { search() })
@@ -226,6 +228,7 @@ class ChatActivity : BaseActivity() {
             val msgs = State.conv(convId).msgs
             if (d == null) { msgs.remove(local); reload(false); toast(err ?: "couldn't send that"); if (text.isNotEmpty() && input.text.isEmpty()) input.setText(text); return@call }
             val m = Msg.from(d.getJSONObject("msg")); State.addMsg(convId, m)
+            if (prefs.soundSent) Sounds.play(this, "sent")
             msgs.removeAll { it.id == local.id }
             if (dmWith != null) { State.dmLast[dmWith!!] = m }
             reload(stick = true)
@@ -242,7 +245,8 @@ class ChatActivity : BaseActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
-        if (requestCode == REQ_IMG && resultCode == RESULT_OK) {
+        if (requestCode == REQ_IMG && resultCode == RESULT_OK && PhotoEditorActivity.maybeEdit(this, requestCode, uri, "free", "edit before sending")) return
+        if ((requestCode == REQ_IMG || requestCode == REQ_IMG + 1000) && resultCode == RESULT_OK) {
             val b64 = Images.encode(this, uri, 1280, 290_000)
             if (b64 == null) toast("couldn't read that picture") else send(b64)
         }
@@ -258,30 +262,40 @@ class ChatActivity : BaseActivity() {
         val box = vertical().apply { setPadding(dp(10), dp(4), dp(10), dp(10)) }
         val tabs = horizontal().apply { setPadding(dp(4), 0, dp(4), dp(8)) }
         val page = FrameLayout(this)
-        box.addView(tabs, lp()); box.addView(ScrollView(this).apply { addView(page) }, lp(MATCH, dp(260)))
+        box.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(tabs) }, lp())
+        box.addView(page, lp(MATCH, dp(320)))
         val d = Sheets.sheet(this, box)
         fun insert(t: String) { val at = input.selectionStart.coerceAtLeast(0); input.text.insert(at, t); d.dismiss(); showKeyboard(input) }
         fun grid(cols: Int) = GridLayout(this).apply { columnCount = cols }
+        fun scroll(v: View) = ScrollView(this).apply { addView(v) }
+        fun cell(r: Int) = pressable(rounded(0, dp(r).toFloat()))
         val pages = linkedMapOf<String, () -> View>()
-        pages["emoji"] = { grid(8).also { g -> for (e in list) g.addView(label(e, 24f).apply {
-            gravity = Gravity.CENTER; setPadding(dp(6), dp(6), dp(6), dp(6)); isClickable = true; background = pressable(rounded(0, dp(10).toFloat())); setOnClickListener { insert(e) } }) } }
-        if (customs.isNotEmpty() && prefs.customEmojis) pages[if (s != null) "server" else "my servers"] = { grid(6).also { g ->
+        val recent = prefs.recentEmoji
+        fun pickEmoji(e: String) { prefs.addRecentEmoji(e); insert(e) }
+        if (EmojiSet.loaded && prefs.turnipEmoji) pages["emoji"] = { emojiPage(recent) { pickEmoji(it) } }
+        else pages["emoji"] = { scroll(grid(8).also { g -> for (e in (recent + list).distinct()) g.addView(label(e, 24f).apply {
+            gravity = Gravity.CENTER; setPadding(dp(6), dp(6), dp(6), dp(6)); isClickable = true; background = cell(10); setOnClickListener { pickEmoji(e) } }) }) }
+        if (customs.isNotEmpty() && prefs.customEmojis) pages[if (s != null) "server" else "my servers"] = { scroll(grid(6).also { g ->
             for ((name, id) in customs) g.addView(ImageView(this).apply {
-                setPadding(dp(8), dp(8), dp(8), dp(8)); contentDescription = ":$name:"; isClickable = true; background = pressable(rounded(0, dp(10).toFloat()))
+                setPadding(dp(8), dp(8), dp(8), dp(8)); contentDescription = ":$name:"; isClickable = true; background = cell(10)
                 Assets.get(this@ChatActivity, id) { b -> if (b != null) setImageBitmap(b) }
                 setOnClickListener { insert(":$name: ") }
                 setOnLongClickListener { toast(":$name:"); true }
             }, GridLayout.LayoutParams().apply { width = dp(48); height = dp(48) })
-        } }
-        if (stickers.isNotEmpty() && prefs.showStickers) pages["stickers"] = { if (!canSticker) label("you can't use stickers in this server.", 13f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setPadding(dp(8), dp(16), dp(8), dp(8)) } else grid(3).also { g ->
-            for (st in stickers) g.addView(ImageView(this).apply {
-                setPadding(dp(6), dp(6), dp(6), dp(6)); contentDescription = st.name; isClickable = true; background = pressable(rounded(0, dp(12).toFloat()))
-                Assets.get(this@ChatActivity, st.id) { b -> if (b != null) setImageBitmap(b) }
-                setOnClickListener { d.dismiss(); send(sticker = Sticker(st.id, st.name)) }
-            }, GridLayout.LayoutParams().apply { width = dp(96); height = dp(96) })
-        } }
+        }) }
+        fun stickerGrid(items: List<Sticker>, builtin: Boolean) = scroll(grid(4).also { g ->
+            for (st in items) g.addView(ImageView(this).apply {
+                setPadding(dp(6), dp(6), dp(6), dp(6)); contentDescription = st.name; isClickable = true; background = cell(12)
+                if (builtin) Stickers.show(this, st.id, false) else Assets.get(this@ChatActivity, st.id) { b -> if (b != null) setImageBitmap(b) }
+                setOnClickListener { d.dismiss(); send(sticker = st) }
+                setOnLongClickListener { toast(st.name); true }
+            }, GridLayout.LayoutParams().apply { width = dp(78); height = dp(78) })
+        })
+        val noStickers: () -> View = { label("you can't use stickers in this server.", 13f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setPadding(dp(8), dp(16), dp(8), dp(8)) } }
+        if (stickers.isNotEmpty() && prefs.showStickers) pages["stickers"] = { if (!canSticker) noStickers() else stickerGrid(stickers.map { Sticker(it.id, it.name) }, false) }
+        if (prefs.showStickers) for (pk in Stickers.packs(this)) pages[pk.title] = { if (!canSticker) noStickers() else stickerGrid(pk.items, true) }
         fun show(k: String) {
-            page.removeAllViews(); page.addView(pages[k]!!(), flp(MATCH, WRAP))
+            page.removeAllViews(); page.addView(pages[k]!!(), flp(MATCH, MATCH))
             for (i in 0 until tabs.childCount) { val t = tabs.getChildAt(i) as TextView; val on = t.tag == k
                 t.background = rounded(if (on) Palette.ACCENT else Palette.PANEL, dp(16).toFloat()); t.setTextColor(if (on) Palette.ON_ACCENT else Palette.TEXT_DIM) }
             Motion.pop(page)
@@ -290,6 +304,62 @@ class ChatActivity : BaseActivity() {
             tag = k; setPadding(dp(14), dp(7), dp(14), dp(7)); isClickable = true; setOnClickListener { show(k) }
         }, lp(WRAP, WRAP).margins(r = dp(6)))
         show(pages.keys.first())
+    }
+
+    /** turnip's own emoji: a search box, category chips and a scrolling grid of pictures. */
+    private fun emojiPage(recent: List<String>, pick: (String) -> Unit): View {
+        val v = vertical()
+        val search = field("search emoji").apply { textSize = 14f }
+        v.addView(search, lp().margins(b = dp(6)))
+        val chips = horizontal()
+        v.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, lp().margins(b = dp(6)))
+        val items = ArrayList<Pair<String, String?>>() // text to file
+        val size = dp(36)
+        val gv = android.widget.GridView(this).apply {
+            numColumns = android.widget.GridView.AUTO_FIT; columnWidth = dp(44); stretchMode = android.widget.GridView.STRETCH_COLUMN_WIDTH
+            selector = android.graphics.drawable.ColorDrawable(0); isVerticalScrollBarEnabled = false
+        }
+        val ad = object : android.widget.BaseAdapter() {
+            override fun getCount() = items.size
+            override fun getItem(i: Int) = items[i]
+            override fun getItemId(i: Int) = i.toLong()
+            override fun getView(i: Int, cv: View?, parent: android.view.ViewGroup): View {
+                val iv = (cv as? ImageView) ?: ImageView(this@ChatActivity).apply {
+                    layoutParams = android.widget.AbsListView.LayoutParams(MATCH, dp(44)); setPadding(dp(4), dp(4), dp(4), dp(4)); background = pressable(rounded(0, dp(10).toFloat()))
+                }
+                val (t, f) = items[i]
+                iv.contentDescription = t
+                iv.setImageBitmap(f?.let { EmojiSet.bitmap(this@ChatActivity, it, size) })
+                return iv
+            }
+        }
+        gv.adapter = ad
+        gv.setOnItemClickListener { _, _, i, _ -> pick(items[i].first) }
+        gv.setOnItemLongClickListener { _, _, i, _ -> EmojiSet.nameOf(items[i].first)?.let { toast(":$it:") }; true }
+        v.addView(gv, lp(MATCH, 0, 1f))
+        var cat: String? = if (recent.isNotEmpty()) "recent" else EmojiSet.CATEGORIES.first().first
+        fun fill() {
+            items.clear()
+            val q = search.text.toString()
+            if (q.isNotBlank()) for (e in EmojiSet.pick(null, q)) items.add(e.text to e.file)
+            else if (cat == "recent") for (e in recent) items.add(e to EmojiSet.fileOf(e))
+            else for (e in EmojiSet.pick(cat)) items.add(e.text to e.file)
+            ad.notifyDataSetChanged(); gv.setSelection(0)
+            for (i in 0 until chips.childCount) { val c = chips.getChildAt(i); val on = c.tag == cat && q.isBlank()
+                c.background = rounded(if (on) Palette.CHIP_ON else 0, dp(14).toFloat()) }
+        }
+        val all = (if (recent.isNotEmpty()) listOf("recent" to "recent") else emptyList()) + EmojiSet.CATEGORIES
+        for ((key, short) in all) {
+            val first = if (key == "recent") recent.firstOrNull() else EmojiSet.pick(key).firstOrNull()?.text
+            chips.addView(ImageView(this).apply {
+                tag = key; contentDescription = short; setPadding(dp(6), dp(6), dp(6), dp(6)); isClickable = true
+                first?.let { f -> EmojiSet.fileOf(f)?.let { setImageBitmap(EmojiSet.bitmap(this@ChatActivity, it, dp(24))) } }
+                setOnClickListener { cat = key; if (search.text.isNotEmpty()) search.setText("") else fill() }
+            }, lp(dp(36), dp(36)).margins(r = dp(2)))
+        }
+        search.onChange { fill() }
+        fill()
+        return v
     }
 
     private fun search() {
@@ -405,7 +475,8 @@ class ChatActivity : BaseActivity() {
             if (!prefs.showStickers) col.addView(label("sticker: ${st.name}", 12.5f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
             else {
                 val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_START; contentDescription = "sticker ${st.name}"; setOnLongClickListener { menu(m); true } }
-                Assets.get(this, st.id) { b -> if (b != null) { iv.setImageBitmap(b); Motion.pop(iv) } else iv.setImageDrawable(null) }
+                if (Stickers.isBuiltin(st.id)) { iv.setImageDrawable(null); Stickers.show(iv, st.id, prefs.animateStickers) }
+                else Assets.get(this, st.id) { b -> if (b != null) { iv.setImageBitmap(b); Motion.pop(iv) } else iv.setImageDrawable(null) }
                 col.addView(iv, lp(dp(150), dp(150)).margins(t = dp(4)))
             }
         }
@@ -428,8 +499,23 @@ class ChatActivity : BaseActivity() {
         return row
     }
 
+    private fun call(video: Boolean) {
+        val u = dmWith ?: return
+        if (Rtc.inDmCall) { startActivity(Intent(this, CallActivity::class.java)); return }
+        CallActivity.start(this, u, video, if (video) REQ_VIDEO_CALL else REQ_CALL)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_CALL && requestCode != REQ_VIDEO_CALL) return
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { toast("turnip needs the microphone for calls"); return }
+        dmWith?.let { u -> Rtc.startCall(this, u, requestCode == REQ_VIDEO_CALL)?.let { toast(it) } }
+    }
+
     companion object {
         private const val REQ_IMG = 11
+        private const val REQ_CALL = 71
+        private const val REQ_VIDEO_CALL = 72
         fun dmIntent(ctx: Context, u: String) = Intent(ctx, ChatActivity::class.java).putExtra("dm", u)
         fun channelIntent(ctx: Context, cid: String) = Intent(ctx, ChatActivity::class.java).putExtra("cid", cid)
     }

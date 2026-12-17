@@ -73,12 +73,12 @@
             </intent-filter>
         </activity>
         <activity android:name=".ChatActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".VoiceActivity" android:screenOrientation="portrait" />
+        <activity android:name=".VoiceActivity" android:screenOrientation="portrait" android:supportsPictureInPicture="true" android:resizeableActivity="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
         <activity android:name=".ExploreActivity" android:screenOrientation="portrait" />
         <activity android:name=".ServerSettingsActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EditProfileActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".OwnerActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".CallActivity" android:screenOrientation="portrait" android:launchMode="singleTask" android:showWhenLocked="true" android:turnScreenOn="true" />
+        <activity android:name=".CallActivity" android:screenOrientation="portrait" android:launchMode="singleTask" android:supportsPictureInPicture="true" android:resizeableActivity="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:showWhenLocked="true" android:turnScreenOn="true" />
         <activity android:name=".PhotoEditorActivity" android:screenOrientation="portrait" />
         <service android:name=".ScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <activity android:name=".SettingsActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />

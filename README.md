@@ -4,7 +4,7 @@ experience discord in a new and safe way.
 
 A native Android app written in Kotlin (no WebView, no HTML), built from the turnip Canva design, plus a small server so phones can talk to each other.
 
-**Latest: turnip 0.5.1** (APK about 108 MB, on the Releases page). It has text chat, servers, **voice and video calls, and screen sharing**.
+**Latest: turnip 0.6.0** (on the Releases page). It has text chat, servers, **voice and video calls, and screen sharing**, plus reactions, polls, pins and Twemoji.
 
 ## The app
 
@@ -12,12 +12,14 @@ A native Android app written in Kotlin (no WebView, no HTML), built from the tur
 - **Home:** side rail with home, your servers, explore, add a server and settings. Tabs for all, currently online, currently offline, friends, requests sent and received.
 - **Friends and DMs:** friend requests, block and unblock, profiles with a name, bio, picture and color.
 - **Servers:** create or join by invite, explore public servers, text and voice channels, server settings (name, description, icon, color, channels, members, invites).
-- **Chat:** replies, edits, deletes, pictures, @mentions, emoji, typing line.
+- **Chat:** replies, edits, deletes, pictures, @mentions, emoji, typing line, reactions, polls, pins, forwarding, and search through the whole chat.
+- **Safety:** report messages, accounts and servers to the turnip owner; community guidelines at sign-up.
 - **Video calls:** voice and video calls between friends, from the call and camera buttons at the top of a DM. Switch between the front and back camera, mute, turn the camera off and on.
 - **Screen sharing:** share your phone's screen in a call or a voice channel (Android asks you to allow it each time).
 - **Voice channels:** talk in a server's voice channels with mute, deafen, speaker and a speaking ring, and turn on your camera or share your screen there too.
+- **In calls:** a small window when you leave the app, your phone's sound shared with your screen, a volume slider for each person, push to talk, noise suppression.
 - Calls go phone to phone with WebRTC, so the server only sets them up and never sees the video.
-- **Emoji and stickers:** every emoji drawn in turnip's own style (Fluent Emoji 3D), and six moving sticker packs built in.
+- **Emoji and stickers:** every emoji shown as Twemoji, the same on every phone (even while typing), and six moving sticker packs built in.
 - **Sounds:** four sound packs made for turnip.
 - **Photo editor:** crop, rotate, filters, adjustments, drawing, text and stickers before sending or setting a picture.
 - **Settings:** account, appearance (color mode, 8 themes, animated backgrounds, text size, compact mode, avatar shape, reduce motion), chat, notifications, privacy, voice, connection, about.
@@ -25,9 +27,9 @@ A native Android app written in Kotlin (no WebView, no HTML), built from the tur
 
 Fonts: Atkinson Hyperlegible, JetBrains Mono and Fira Code (logo), under the SIL Open Font License.
 Icons: Material Symbols Rounded, under the Apache License 2.0.
-Emoji and sticker art: Fluent Emoji by Microsoft, MIT License. Emoji names: emoji-datasource, MIT License.
+Emoji: Twemoji, CC-BY 4.0 (Twitter, Inc. and contributors, jdecked/twemoji). Sticker art: Fluent Emoji by Microsoft, MIT License. Emoji names: emoji-datasource, MIT License.
 Calls: WebRTC (BSD 3-Clause) through stream-webrtc-android (Apache License 2.0). See `licenses/`.
-`tools/build_art.py` and `tools/make_sounds.py` rebuild the emoji, sticker and sound files.
+`tools/build_art.py`, `tools/twemoji/` and `tools/make_sounds.py` rebuild the emoji, sticker and sound files.
 
 ## The server
 

@@ -1,4 +1,4 @@
-Fluent Emoji (the turnip emoji set and the animated sticker packs). Artwork by Microsoft, from
+Fluent Emoji (the animated sticker packs; turnip 0.5 also used it for emoji, which are now Twemoji). Artwork by Microsoft, from
 microsoft/fluentui-emoji and microsoft/fluentui-emoji-animated, packaged on npm by LobeHub
 (@lobehub/fluent-emoji-3d and @lobehub/fluent-emoji-anim-1..4). turnip resized the pictures to WebP.
 

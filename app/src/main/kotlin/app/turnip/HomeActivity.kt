@@ -74,6 +74,7 @@ class HomeActivity : BaseActivity() {
         State.listen(onState); Net.onState(onNet); Voice.listen(onVoice)
         if (prefs.token != null) { Net.connect(this); if (State.synced) refresh() else Net.sync() }
         showConn(); refresh()
+        if (prefs.token != null) window.decorView.post { Guide.tourOnce(this) }
     }
 
     override fun onStop() { super.onStop(); State.unlisten(onState); Net.offState(onNet); Voice.unlisten(onVoice) }
@@ -368,6 +369,7 @@ class HomeActivity : BaseActivity() {
         items.add("mark as read")
         items.add(if (muted) "unmute server" else "mute server")
         if (!mine) items.add("leave server")
+        if (!mine) items.add("report server")
         dialog().setTitle(s.name).setItems(items.toTypedArray()) { _, i ->
             when (items[i]) {
                 "invite people" -> invite(s)
@@ -375,6 +377,7 @@ class HomeActivity : BaseActivity() {
                 "members" -> Sheets.members(this, s)
                 "mark as read" -> { s.channels.forEach { State.unread.remove("ch:${it.id}") }; refresh() }
                 "mute server", "unmute server" -> { prefs.set("mute_${s.id}", !muted); toast(if (muted) "${s.name} unmuted" else "${s.name} muted. you'll still hear about mentions."); refresh() }
+                "report server" -> Reports.open(this, s.name, org.json.JSONObject().put("kind", "server").put("sid", s.id))
                 "leave server" -> confirm("leave ${s.name}?", "you can join again with an invite.", "leave", true) {
                     Net.call("server_leave", "id" to s.id) { _, err -> if (err != null) toast(err) }
                 }

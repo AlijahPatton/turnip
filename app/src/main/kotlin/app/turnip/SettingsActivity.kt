@@ -227,12 +227,21 @@ class SettingsActivity : BaseActivity() {
         r.toggle(R.drawable.ic_edit, "show (edited) on changed messages", null, "show_edited", true)
         header("emojis, stickers and links")
         val e = card()
-        e.toggle(R.drawable.ic_mood, "turnip emoji", "show every emoji in turnip's own 3D style, the same on every phone", "turnip_emoji", true)
+        e.toggle(R.drawable.ic_mood, "twemoji", "show every emoji in the flat Twemoji style, the same on every phone, even as you type", "turnip_emoji", true)
         e.toggle(R.drawable.ic_mood, "server emojis", "show :name: as the server's picture", "custom_emojis", true)
         e.toggle(R.drawable.ic_mood, "big emoji", "messages that are only emoji show larger", "big_emoji", true)
         e.toggle(R.drawable.ic_sticker, "show stickers", null, "show_stickers", true)
         e.toggle(R.drawable.ic_add_photo_alternate, "edit pictures before sending", "crop, filters, text and stickers. also for avatars, icons and banners", "photo_editor", true)
         e.toggle(R.drawable.ic_link, "tappable invite links", "turnip invite links in chat open a join popup", "invite_links", true)
+        header("reactions")
+        val re = card()
+        re.toggle(R.drawable.ic_add_reaction, "show reactions", "the emoji people add under messages", "show_reactions", true)
+        re.item(R.drawable.ic_add_reaction, "quick reactions", prefs.quickReactions.joinToString("  ")) {
+            prompt("quick reactions", "up to 6 emoji, with spaces between them", prefs.quickReactions.joinToString(" ")) { t ->
+                val list = t.trim().split(Regex("\\s+")).filter { it.isNotBlank() }.take(6)
+                if (list.isEmpty()) toast("add at least one emoji") else { prefs.set("quick_reactions", list.joinToString(" ")); render() }
+            }
+        }
     }
 
     private fun notifications() {
@@ -305,6 +314,8 @@ class SettingsActivity : BaseActivity() {
         j.toggle(R.drawable.ic_mic_off, "join muted", null, "start_muted", false)
         j.toggle(R.drawable.ic_volume_up, "use speaker", "turn off to use the earpiece", "speakerphone", true)
         j.toggle(R.drawable.ic_visibility_off, "keep screen on in voice", null, "keep_screen_on", true)
+        j.toggle(R.drawable.ic_mic, "push to talk", "your mic is on only while you hold the talk button", "push_to_talk", false)
+        body.addView(label("long-press someone in a voice chat or a call to make them louder or quieter, just for you.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(8)))
         header("mic processing")
         val m = card()
         m.toggle(R.drawable.ic_mic, "noise suppression", "cuts background noise", "noise_suppression", true)
@@ -322,6 +333,10 @@ class SettingsActivity : BaseActivity() {
         c.toggle(R.drawable.ic_call, "let friends call me", "when off, or when you're on do not disturb, calls show you as busy", "allow_calls", true)
         c.toggle(R.drawable.ic_videocam_off, "start video calls with camera off", null, "call_camera_off", false)
         c.toggle(R.drawable.ic_cameraswitch, "use the front camera first", null, "front_camera", true)
+        c.toggle(R.drawable.ic_picture_in_picture, "small call window", "keeps a video call or voice chat in a little window when you leave turnip (Android 8 and newer)", "pip", true)
+        header("screen sharing")
+        val sh = card()
+        sh.toggle(R.drawable.ic_volume_up, "share sound too", "people hear videos and games you play while you share (Android 10 and newer). some apps don't allow it.", "share_audio", true)
         header("video")
         val v = card()
         v.choice(R.drawable.ic_aspect_ratio, "video quality", "video_quality", "normal", listOf("low" to "low (saves data)", "normal" to "normal", "high" to "high (720p)"))
@@ -390,6 +405,12 @@ class SettingsActivity : BaseActivity() {
         top.addView(LogoView(this, 30f), lp(WRAP, WRAP).margins(t = dp(4)))
         top.addView(label("version ${BuildConfig.VERSION_NAME}", 12f, Fonts.mono(this), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(t = dp(8)))
         body.addView(top, lp())
+        header("turnip")
+        val tu = card()
+        tu.item(R.drawable.ic_new_releases, "check for updates", "you have ${BuildConfig.VERSION_NAME}") { Updates.check(this) }
+        tu.toggle(R.drawable.ic_notifications, "tell me about new versions", null, "update_notices", true)
+        tu.item(R.drawable.ic_menu_book, "community guidelines", "what's okay on turnip") { Guide.guidelines(this) }
+        tu.item(R.drawable.ic_waving_hand, "show the welcome tour again") { Guide.step(this, 0) }
         header("legal")
         val l = card()
         l.item(R.drawable.ic_info, "terms of service") { dialog().setTitle("terms of service").setMessage(Legal.TERMS).setPositiveButton("ok", null).show() }
@@ -401,7 +422,8 @@ class SettingsActivity : BaseActivity() {
                 "Fira Code: SIL Open Font License 1.1, Nikita Prokopov and the Fira Code authors.\n\n" +
                 "Material Symbols (Rounded): Apache License 2.0, Google.\n\n" +
                 "OkHttp and Okio: Apache License 2.0, Square.\n\n" +
-                "Fluent Emoji (turnip emoji and sticker art): MIT License, Microsoft Corporation. packaged by LobeHub (MIT).\n\n" +
+                "Twemoji (every emoji in turnip): CC-BY 4.0, Twitter, Inc. and other contributors, from the jdecked/twemoji project. graphics licensed under CC-BY 4.0: https://creativecommons.org/licenses/by/4.0/\n\n" +
+                "Fluent Emoji (sticker art): MIT License, Microsoft Corporation. packaged by LobeHub (MIT).\n\n" +
                 "emoji-datasource (emoji names and order): MIT License, Cal Henderson.\n\n" +
                 "WebRTC (calls, video and screen sharing): BSD 3-Clause License, the WebRTC project authors.\n\n" +
                 "stream-webrtc-android: Apache License 2.0, Stream.io.\n\n" +

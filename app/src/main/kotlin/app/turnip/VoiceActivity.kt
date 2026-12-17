@@ -20,6 +20,7 @@ class VoiceActivity : BaseActivity() {
     private lateinit var title: TextView
     private lateinit var grid: GridLayout
     private lateinit var controls: LinearLayout
+    private lateinit var topBar: LinearLayout
     private val avatars = HashMap<String, AvatarView>()
     private var speaker = true
     private val onState: (String) -> Unit = { t -> if (t == "voice" || t == "servers" || t == "profile") render() }
@@ -42,6 +43,7 @@ class VoiceActivity : BaseActivity() {
         speaker = prefs.speakerphone
         val root = vertical().apply { setBackgroundColor(Palette.BLACK) }
         val top = horizontal().apply { setPadding(dp(4), dp(6), dp(8), dp(6)) }
+        topBar = top
         top.addIcon(iconButton(R.drawable.ic_arrow_back, "back") { finish() })
         title = label("", 17f, Fonts.bold(this))
         top.addView(title, lp(0, WRAP, 1f).margins(l = dp(4)))
@@ -60,6 +62,16 @@ class VoiceActivity : BaseActivity() {
         State.listen(onState); Voice.listen(onVoice); Rtc.listen(onRtc)
         if (Voice.channelId == cid) Rtc.joinVideo(this, cid)
         render(); grid.post(pulse)
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Voice.channelId == cid && (Rtc.camOn || Rtc.sharing || videos.isNotEmpty())) CallTools.enterPip(this)
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        controls.gone(inPip); topBar.gone(inPip)
     }
 
     override fun onStop() { super.onStop(); State.unlisten(onState); Voice.unlisten(onVoice); Rtc.unlisten(onRtc); grid.removeCallbacks(pulse) }
@@ -140,6 +152,8 @@ class VoiceActivity : BaseActivity() {
             val tile = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(8), dp(16), dp(8), dp(14)); background = rounded(Palette.PANEL, dp(16).toFloat()) }
             val big = people.size <= 2
             val av = AvatarView(this).apply { this.user = user; isClickable = true; setOnClickListener { Sheets.profile(this@VoiceActivity, u) } }
+            if (u != State.myName) tile.setOnLongClickListener { CallTools.volume(this, u); true }
+            if (u != State.myName && (Voice.volumes[u] ?: 1f) != 1f) tile.addView(label("${((Voice.volumes[u] ?: 1f) * 100).toInt()}%", 11f, Fonts.monoBold(this), Palette.TEXT_MUTED), lp(WRAP, WRAP))
             avatars[u] = av
             val vt = videoOf(u)
             val vv = vt?.let { videoView(u, it) }
@@ -174,7 +188,21 @@ class VoiceActivity : BaseActivity() {
             return
         }
         ctl(R.drawable.ic_call_end, "leave", Palette.RED) { Voice.leave(); finish() }
-        ctl(if (Voice.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (Voice.muted) "unmute" else "mute", if (Voice.muted) Palette.WHITE else Palette.PANEL_HI, if (Voice.muted) Palette.BLACK else Palette.WHITE) {
+        if (prefs.pushToTalk) {
+            // hold to talk: the mic is on only while a finger is on the button
+            val talk = label(if (Voice.muted) "hold to talk" else "talking", 14f, Fonts.bold(this), if (Voice.muted) Palette.WHITE else Palette.ON_ACCENT).apply {
+                gravity = Gravity.CENTER; background = rounded(if (Voice.muted) Palette.PANEL_HI else Palette.ACCENT, dp(25).toFloat())
+                contentDescription = "hold to talk"
+                setOnTouchListener { v, e ->
+                    when (e.actionMasked) {
+                        android.view.MotionEvent.ACTION_DOWN -> { if (Voice.deafened) Voice.setDeafened(false); Voice.setMuted(false); v.performClick() }
+                        android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> Voice.setMuted(true)
+                    }
+                    true
+                }
+            }
+            controls.addView(talk, lp(dp(120), dp(50)).margins(l = dp(4), r = dp(4)))
+        } else ctl(if (Voice.muted) R.drawable.ic_mic_off else R.drawable.ic_mic, if (Voice.muted) "unmute" else "mute", if (Voice.muted) Palette.WHITE else Palette.PANEL_HI, if (Voice.muted) Palette.BLACK else Palette.WHITE) {
             if (Voice.deafened) Voice.setDeafened(false)
             Voice.setMuted(!Voice.muted)
         }

@@ -26,6 +26,10 @@ object State {
     var synced = false
     /** turnip's latest announcement from the app owner, shown once */
     var announce: JSONObject? = null
+    /** the "a new turnip is out" notice the owner published, if any */
+    var update: JSONObject? = null
+    /** open reports waiting for the turnip owner */
+    var openReports = 0
 
     class Conv { val msgs = ArrayList<Msg>(); var loaded = false; var more = false; var loading = false }
 
@@ -67,7 +71,7 @@ object State {
         synced = true
         announce = d.optJSONObject("announce")
         fire("rel"); fire("dms"); fire("servers"); fire("sync")
-        Popup.current?.let { showAnnouncement(it) }
+        Popup.current?.let { showAnnouncement(it); showUpdate(it) }
     }
 
     /** Shows the owner's announcement once, as a turnip card. */
@@ -76,6 +80,22 @@ object State {
         val id = an.optString("id"); if (id.isEmpty() || a.prefs.seenAnnounce == id || a !is HomeActivity) return
         a.prefs.seenAnnounce = id
         Popup.card(a, an.optString("title"), an.optString("text"), badge = R.drawable.ic_campaign)
+    }
+
+    /** Says a newer turnip is out, once per version, with a link to get it. */
+    fun showUpdate(a: BaseActivity) {
+        val u = update ?: return
+        val v = u.optString("version"); if (v.isEmpty() || a !is HomeActivity || !a.prefs.updateNotices) return
+        if (!Versions.newer(v, BuildConfig.VERSION_NAME) || a.prefs.skippedUpdate == v) return
+        a.prefs.skippedUpdate = v
+        Updates.card(a, u)
+    }
+
+    /** Changes one message in place, wherever it's loaded. */
+    fun editMsg(convId: String, id: String, f: (Msg) -> Msg) {
+        convs[convId]?.msgs?.let { l -> val i = l.indexOfFirst { it.id == id }; if (i >= 0) l[i] = f(l[i]) }
+        if (convId.startsWith("dm:")) { val other = convId.removePrefix("dm:").split('|').firstOrNull { it != myName }; other?.let { o -> dmLast[o]?.takeIf { it.id == id }?.let { dmLast[o] = f(it) } } }
+        fire("conv:$convId")
     }
 
     fun addMsg(convId: String, m: Msg) {
@@ -150,6 +170,15 @@ object State {
                 if (Rtc.videoRoom(cid)) Rtc.prune(list)
                 fire("voice"); fire("servers")
             }
+            "msg_reacts" -> editMsg(e.getString("conv"), e.getString("id")) { it.copy(reacts = Msg.reactsFrom(e.optJSONObject("reacts"))) }
+            "msg_pinned" -> {
+                val on = e.optJSONObject("pinned") != null
+                editMsg(e.getString("conv"), e.getString("id")) { it.copy(pinned = on) }
+                fire("pins:${e.getString("conv")}")
+            }
+            "msg_poll" -> { val p = Poll.from(e.getJSONObject("poll")); editMsg(e.getString("conv"), e.getString("id")) { it.copy(poll = p) } }
+            "hello", "update" -> { update = e.optJSONObject("update"); Popup.current?.let { showUpdate(it) } }
+            "reports" -> { val n = e.optInt("open"); if (n > openReports) Popup.say("someone sent a report. see it on the owner page.", Popup.Kind.WARN); openReports = n; fire("reports") }
             "announce" -> { announce = e.optJSONObject("announce"); Popup.current?.let { showAnnouncement(it) } }
             "rtc" -> Rtc.onSignal(app, e)
             "voice_state" -> { Voice.remoteState(e.getString("u"), e.optBoolean("muted"), e.optBoolean("deaf")); fire("voice") }

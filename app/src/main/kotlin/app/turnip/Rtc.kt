@@ -65,6 +65,7 @@ object Rtc {
         var remoteSet = false
         val pending = ArrayList<IceCandidate>()
         var track: VideoTrack? = null
+        var audio: org.webrtc.AudioTrack? = null
         var connected = false
     }
 
@@ -123,7 +124,12 @@ object Rtc {
             val c = ctx.applicationContext; app = c
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(c).createInitializationOptions())
             val e = EglBase.create(); egl = e
-            val a = JavaAudioDeviceModule.builder(c).setUseHardwareAcousticEchoCanceler(true).setUseHardwareNoiseSuppressor(true).createAudioDeviceModule()
+            val p = Prefs.get(c)
+            val a = JavaAudioDeviceModule.builder(c).setSampleRate(48000)
+                .setUseHardwareAcousticEchoCanceler(p.echoCancel).setUseHardwareNoiseSuppressor(p.noiseSuppression)
+                // mixes the phone's own sound into the call while sharing the screen with sound
+                .setAudioRecordDataCallback { _, channels, rate, buf -> if (call != Call.NONE && ScreenAudio.active) ScreenAudio.mix(buf, channels, rate) }
+                .createAudioDeviceModule()
             adm = a
             factory = PeerConnectionFactory.builder()
                 .setVideoEncoderFactory(DefaultVideoEncoderFactory(e.eglBaseContext, true, true))
@@ -328,6 +334,7 @@ object Rtc {
             override fun onTrack(t: RtpTransceiver) {
                 val track = t.receiver.track()
                 if (track is VideoTrack) main.post { if (peers[u] === p) { p.track = track; fire() } }
+                if (track is org.webrtc.AudioTrack) main.post { if (peers[u] === p) { p.audio = track; app?.let { track.setVolume(Prefs.get(it).volumeOf(u) * 5.0) } } }
             }
         })
         peers[u] = p
@@ -384,7 +391,11 @@ object Rtc {
     private fun startAudio(ctx: Context) {
         val f = factory ?: return
         if (audioTrack == null) {
-            audioSource = f.createAudioSource(MediaConstraints())
+            val p = Prefs.get(ctx)
+            audioSource = f.createAudioSource(MediaConstraints().apply {
+                for ((k, v) in listOf("googNoiseSuppression" to p.noiseSuppression, "googEchoCancellation" to p.echoCancel, "googAutoGainControl" to p.autoGain, "googHighpassFilter" to p.noiseSuppression))
+                    mandatory.add(MediaConstraints.KeyValuePair(k, v.toString()))
+            })
             audioTrack = f.createAudioTrack("turnip-mic", audioSource).apply { setEnabled(micOn) }
         }
         val am = ctx.getSystemService(AudioManager::class.java)
@@ -465,11 +476,13 @@ object Rtc {
             screenCapturer = cap; screenHelper = helper; screenSource = src
             screenTrack = f.createVideoTrack("turnip-screen", src)
             sharing = true; setVideo(screenTrack)
+            if (Prefs.get(ctx).shareAudio) cap.mediaProjection?.let { ScreenAudio.start(ctx, it) }
         } catch (t: Throwable) { stopShare(); Popup.say("screen sharing didn't start", Popup.Kind.ERROR) }
     }
 
     fun stopShare() {
         if (screenCapturer == null && !sharing) return
+        ScreenAudio.stop()
         try { screenCapturer?.stopCapture() } catch (_: Exception) {}
         screenCapturer?.dispose(); screenCapturer = null
         val t = screenTrack; screenTrack = null; sharing = false
@@ -494,6 +507,9 @@ object Rtc {
 
     /** The tracks someone is showing now, for the call and voice screens. */
     fun remoteVideo(u: String): VideoTrack? = peers[u]?.track
+
+    /** WebRTC's volume runs 0 to 10; turnip's 1 (normal) is a little under half way. */
+    fun applyVolume(u: String, v: Float) { try { peers[u]?.audio?.setVolume(v * 5.0) } catch (_: Exception) {} }
 
     private class Sdp(private val created: ((SessionDescription) -> Unit)? = null, private val set: (() -> Unit)? = null) : SdpObserver {
         override fun onCreateSuccess(s: SessionDescription) { val c = created ?: return; main.post { c(s) } }

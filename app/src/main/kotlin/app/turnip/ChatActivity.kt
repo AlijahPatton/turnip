@@ -47,7 +47,7 @@ class ChatActivity : BaseActivity() {
     private val rows = ArrayList<Msg>()
     private val onState: (String) -> Unit = { t ->
         when (t) {
-            "conv:$convId" -> reload(stick = true)
+            "conv:$convId" -> reload(stick = !listView.canScrollVertically(1))
             "typing:$convId" -> showTyping()
             "servers", "presence", "rel", "profile" -> { header(); adapter.notifyDataSetChanged() }
         }
@@ -75,6 +75,7 @@ class ChatActivity : BaseActivity() {
             top.addIcon(iconButton(R.drawable.ic_videocam, "video call") { call(true) })
             top.addIcon(iconButton(R.drawable.ic_person, "profile") { Sheets.profile(this, dmWith!!) })
         }
+        top.addIcon(iconButton(R.drawable.ic_push_pin, "pinned messages") { pins() })
         top.addIcon(iconButton(R.drawable.ic_search, "search") { search() })
         root.addView(top, lp())
         root.addView(View(this).apply { setBackgroundColor(Palette.DIVIDER) }, lp(MATCH, dp(1)))
@@ -101,7 +102,7 @@ class ChatActivity : BaseActivity() {
         root.addView(replyBar, lp())
 
         val composer = horizontal().apply { setPadding(dp(8), dp(8), dp(8), dp(10)) }
-        composer.addIcon(iconButton(R.drawable.ic_add, "send a picture", Palette.WHITE, 22, 40) { pickImage() }.apply { background = pressable(oval(Palette.PANEL)) })
+        composer.addIcon(iconButton(R.drawable.ic_add, "send a picture or a poll", Palette.WHITE, 22, 40) { attach() }.apply { background = pressable(oval(Palette.PANEL)) })
         val box = horizontal().apply { background = rounded(Palette.FIELD, dp(22).toFloat()); setPadding(dp(14), 0, dp(4), 0) }
         input = EditText(this).apply {
             background = null; setTextColor(Palette.WHITE); setHintTextColor(Palette.TEXT_MUTED); typeface = Fonts.regular(this@ChatActivity)
@@ -111,6 +112,7 @@ class ChatActivity : BaseActivity() {
             setOnEditorActionListener { _, id, ev -> if (id == EditorInfo.IME_ACTION_SEND || (ev?.keyCode == KeyEvent.KEYCODE_ENTER && prefs.enterSends)) { send(); true } else false }
         }
         input.onChange { typed() }
+        input.twemoji()
         box.addView(input, lp(0, WRAP, 1f))
         box.addIcon(iconButton(R.drawable.ic_mood, "emoji", Palette.TEXT_DIM, 22, 38) { emoji() }, 38)
         composer.addView(box, lp(0, WRAP, 1f).margins(l = dp(8), r = dp(8)))
@@ -206,23 +208,25 @@ class ChatActivity : BaseActivity() {
 
     private fun clearCompose() { replyTo = null; editing = null; replyBar.gone(); if (input.tag == "edit") { input.setText(""); input.tag = null } }
 
-    private fun send(img: String? = null, sticker: Sticker? = null) {
-        val text = if (sticker != null) "" else input.text.toString().trim()
-        if (text.isEmpty() && img == null && sticker == null) return
+    private fun send(img: String? = null, sticker: Sticker? = null, poll: JSONObject? = null) {
+        val text = if (sticker != null || poll != null) "" else input.text.toString().trim()
+        if (text.isEmpty() && img == null && sticker == null && poll == null) return
         editing?.let { m ->
             Net.call("msg_edit", "conv" to convId, "id" to m.id, "text" to text) { _, err -> if (err != null) toast(err) }
             input.setText(""); clearCompose(); return
         }
         val nonce = Keys.nonce()
-        val local = Msg("local-$nonce", State.myName, text, System.currentTimeMillis(), img, img != null, 0, replyTo?.id, nonce, pending = true, sticker = sticker)
+        val local = Msg("local-$nonce", State.myName, text, System.currentTimeMillis(), img, img != null, 0, replyTo?.id, nonce, pending = true, sticker = sticker,
+            poll = poll?.let { Poll(it.optString("q"), it.getJSONArray("opts").strings(), it.optBoolean("multi"), System.currentTimeMillis() + it.optInt("hours") * 3_600_000L, emptyMap()) })
         State.conv(convId).let { if (it.loaded) it.msgs.add(local) }
         reload(stick = true)
         val p = JSONObject().put("text", text).put("nonce", nonce)
         if (img != null) p.put("img", img)
         if (sticker != null) p.put("sticker", sticker.id)
+        if (poll != null) p.put("poll", poll)
         replyTo?.let { p.put("replyTo", it.id) }
         if (dmWith != null) p.put("to", dmWith) else p.put("cid", cid)
-        if (sticker == null) input.setText("")
+        if (sticker == null && poll == null) input.setText("")
         clearCompose()
         Net.call(if (dmWith != null) "dm_send" else "ch_send", p) { d, err ->
             val msgs = State.conv(convId).msgs
@@ -362,33 +366,261 @@ class ChatActivity : BaseActivity() {
         return v
     }
 
-    private fun search() {
-        prompt("search this chat", "words to find", ok = "search") { q ->
-            val f = q.trim().lowercase(); if (f.isEmpty()) return@prompt
-            val i = rows.indexOfLast { it.text.lowercase().contains(f) }
-            if (i < 0) toast(if (State.conv(convId).more) "not in the loaded messages. scroll up to load older ones." else "no matches") else listView.setSelection(i)
+    // ---- search and pins (both ask the server, so older messages are found too) ----
+    private fun msgList(box: LinearLayout, msgs: List<Msg>, empty: String, d: () -> android.app.Dialog?) {
+        if (msgs.isEmpty()) { box.addView(label(empty, 13f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setPadding(dp(4), dp(14), dp(4), dp(14)) }, lp()); return }
+        for (m in msgs) {
+            val row = vertical().apply { setPadding(dp(12), dp(10), dp(12), dp(10)); background = pressable(rounded(Palette.PANEL, dp(12).toFloat())); isClickable = true }
+            val head = horizontal()
+            head.addView(label(State.user(m.from).name, 13.5f, Fonts.bold(this)), lp(WRAP, WRAP))
+            head.addView(label(Time.ago(m.ts), 11f, Fonts.regular(this), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(l = dp(8)))
+            row.addView(head, lp())
+            row.addView(label(preview(m), 13.5f, Fonts.regular(this), Palette.TEXT_DIM).apply { maxLines = 4; ellipsize = TextUtils.TruncateAt.END }, lp().margins(t = dp(3)))
+            row.setOnClickListener { d()?.dismiss(); jumpTo(m) }
+            box.addView(row, lp().margins(b = dp(6)))
         }
+    }
+
+    private fun preview(m: Msg) = when {
+        m.poll != null -> "poll: " + m.poll.q
+        m.text.isNotBlank() -> m.text
+        m.sticker != null -> "sticker: " + m.sticker.name
+        m.hasImg -> "a picture"
+        else -> "a message"
+    }
+
+    /** Scrolls to a message if it's loaded, or shows it on its own. */
+    private fun jumpTo(m: Msg) {
+        val i = rows.indexOfFirst { it.id == m.id }
+        if (i >= 0) { listView.setSelection(i + 1); return }
+        dialog().setTitle(State.user(m.from).name + " · " + Time.ago(m.ts)).setMessage(preview(m)).setPositiveButton("ok", null).show()
+    }
+
+    private fun search() {
+        val box = vertical().apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        box.addView(label("search this chat", 18f, Fonts.bold(this)), lp().margins(b = dp(10)))
+        val q = field("words to find")
+        val from = field("from someone (a username, optional)")
+        box.addView(q, lp().margins(b = dp(6))); box.addView(from, lp().margins(b = dp(8)))
+        val go = primaryButton("search")
+        box.addView(go, lp().margins(b = dp(10)))
+        val results = vertical()
+        box.addView(results, lp())
+        var d: android.app.Dialog? = null
+        go.setOnClickListener {
+            Net.call("msg_search", "conv" to convId, "q" to q.text.toString().trim(), "from" to from.text.toString().trim()) { r, err ->
+                if (r == null) { toast(err ?: "couldn't search"); return@call }
+                results.removeAllViews()
+                val msgs = r.getJSONArray("msgs").objects().map { Msg.from(it) }
+                val total = r.optInt("total")
+                if (msgs.isNotEmpty()) results.addView(label(if (total > msgs.size) "the newest ${msgs.size} of $total matches" else "$total ${if (total == 1) "match" else "matches"}", 12f, Fonts.bold(this), Palette.TEXT_MUTED), lp().margins(b = dp(6)))
+                msgList(results, msgs, "nothing matches that.") { d }
+                Motion.stagger(results)
+            }
+        }
+        d = Sheets.sheet(this, box)
+        showKeyboard(q)
+    }
+
+    private fun canPin() = cid == null || server()?.can("manage_messages") == true
+
+    private fun pins() {
+        val box = vertical().apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        box.addView(label("pinned messages", 18f, Fonts.bold(this)), lp().margins(b = dp(10)))
+        val list = vertical(); box.addView(list, lp())
+        list.addView(label("loading...", 13f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
+        var d: android.app.Dialog? = null
+        d = Sheets.sheet(this, box)
+        Net.call("pins", "conv" to convId) { r, err ->
+            list.removeAllViews()
+            if (r == null) { list.addView(label(err ?: "couldn't load pins", 13f, Fonts.regular(this), Palette.TEXT_MUTED), lp()); return@call }
+            msgList(list, r.getJSONArray("msgs").objects().map { Msg.from(it) }, if (canPin()) "nothing pinned yet. long-press a message to pin it." else "nothing pinned yet.") { d }
+        }
+    }
+
+    // ---- pictures and polls ----
+    private fun attach() {
+        val box = vertical().apply { setPadding(dp(12), dp(14), dp(12), dp(14)) }
+        var d: android.app.Dialog? = null
+        box.addView(sheetRow(R.drawable.ic_image, "send a picture") { d?.dismiss(); pickImage() }, lp())
+        box.addView(sheetRow(R.drawable.ic_poll, "make a poll") { d?.dismiss(); makePoll() }, lp())
+        d = Sheets.sheet(this, box)
+    }
+
+    private fun sheetRow(res: Int, text: String, color: Int = Palette.WHITE, f: () -> Unit): View = horizontal().apply {
+        setPadding(dp(10), dp(12), dp(10), dp(12)); background = pressable(rounded(0, dp(12).toFloat())); isClickable = true
+        addIcon(icon(res, color, 22, 30), 30)
+        addView(label(text, 15f, Fonts.regular(this@ChatActivity), color), lp(0, WRAP, 1f).margins(l = dp(12)))
+        setOnClickListener { f() }
+    }
+
+    private fun makePoll() {
+        val box = vertical().apply { setPadding(dp(16), dp(16), dp(16), dp(16)) }
+        box.addView(label("make a poll", 18f, Fonts.bold(this)), lp().margins(b = dp(10)))
+        val q = field("ask a question")
+        box.addView(q, lp().margins(b = dp(10)))
+        val opts = vertical(); box.addView(opts, lp())
+        fun addOpt() { if (opts.childCount < 10) opts.addView(field("answer ${opts.childCount + 1}"), lp().margins(b = dp(6))) }
+        addOpt(); addOpt()
+        box.addView(secondaryButton("add an answer").apply { setOnClickListener { addOpt(); if (opts.childCount >= 10) gone() } }, lp().margins(b = dp(10)))
+        box.addView(label("how long it runs", 12f, Fonts.bold(this), Palette.TEXT_MUTED), lp().margins(b = dp(6)))
+        val lengths = listOf(1 to "1 hour", 4 to "4 hours", 24 to "1 day", 72 to "3 days", 168 to "1 week")
+        var hours = 24
+        val chips = horizontal()
+        fun paint() { for (i in 0 until chips.childCount) { val c = chips.getChildAt(i) as TextView; val on = c.tag == hours
+            c.background = rounded(if (on) Palette.ACCENT else Palette.PANEL, dp(14).toFloat()); c.setTextColor(if (on) Palette.ON_ACCENT else Palette.TEXT_DIM) } }
+        for ((h, t) in lengths) chips.addView(label(t, 12.5f, Fonts.bold(this)).apply { tag = h; setPadding(dp(10), dp(6), dp(10), dp(6)); isClickable = true; setOnClickListener { hours = h; paint() } }, lp(WRAP, WRAP).margins(r = dp(6)))
+        box.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) }, lp().margins(b = dp(10)))
+        paint()
+        val multi = android.widget.Switch(this).apply { text = "let people pick more than one"; setTextColor(Palette.WHITE); typeface = Fonts.regular(this@ChatActivity) }
+        box.addView(multi, lp().margins(b = dp(12)))
+        var d: android.app.Dialog? = null
+        box.addView(primaryButton("send poll").apply { setOnClickListener {
+            val answers = (0 until opts.childCount).map { (opts.getChildAt(it) as EditText).text.toString().trim() }.filter { it.isNotEmpty() }.distinct()
+            if (q.text.isBlank()) { toast("give your poll a question"); return@setOnClickListener }
+            if (answers.size < 2) { toast("a poll needs at least 2 answers"); return@setOnClickListener }
+            d?.dismiss()
+            send(poll = JSONObject().put("q", q.text.toString().trim()).put("opts", org.json.JSONArray(answers)).put("hours", hours).put("multi", multi.isChecked))
+        } }, lp())
+        d = Sheets.sheet(this, box)
+        showKeyboard(q)
+    }
+
+    private fun pollView(m: Msg, poll: Poll): View {
+        val me = State.myName
+        val card = vertical().apply { setPadding(dp(12), dp(10), dp(12), dp(10)); background = rounded(Palette.PANEL, dp(12).toFloat(), Palette.CARD_BORDER, dp(1)) }
+        card.addView(horizontal().apply {
+            addIcon(icon(R.drawable.ic_poll, Palette.ACCENT, 18, 22), 22)
+            addView(label(poll.q, 15f, Fonts.bold(this@ChatActivity)), lp(0, WRAP, 1f).margins(l = dp(6)))
+        }, lp().margins(b = dp(8)))
+        val total = poll.voters.coerceAtLeast(1)
+        val mine = poll.mine(me)
+        poll.opts.forEachIndexed { i, o ->
+            val n = poll.count(i); val picked = i in mine
+            val row = vertical().apply {
+                setPadding(dp(10), dp(8), dp(10), dp(8)); isClickable = !poll.ended && !m.pending
+                background = pressable(rounded(if (picked) colorWithAlpha(Palette.ACCENT, 40) else Palette.FIELD, dp(10).toFloat(), if (picked) Palette.ACCENT else 0, if (picked) dp(1) else 0))
+                setOnClickListener {
+                    val next = if (poll.multi) (if (picked) mine - i else mine + i) else (if (picked) emptyList() else listOf(i))
+                    Net.call("poll_vote", JSONObject().put("conv", convId).put("id", m.id).put("opts", org.json.JSONArray(next))) { _, err -> if (err != null) toast(err) }
+                }
+            }
+            val line = horizontal()
+            if (picked) line.addIcon(icon(R.drawable.ic_check, Palette.ACCENT, 16, 20), 20, r = dp(4))
+            line.addView(label(o, 14f, Fonts.regular(this)), lp(0, WRAP, 1f))
+            line.addView(label("${n * 100 / total}%", 12.5f, Fonts.monoBold(this), Palette.TEXT_DIM), lp(WRAP, WRAP))
+            row.addView(line, lp())
+            val bar = horizontal().apply { background = rounded(colorWithAlpha(Palette.WHITE, 20), dp(3).toFloat()) }
+            bar.addView(View(this).apply { background = rounded(Palette.ACCENT, dp(3).toFloat()) }, lp(0, dp(5), n.toFloat()))
+            bar.addView(View(this), lp(0, dp(5), (poll.voters - n).toFloat().coerceAtLeast(if (n == 0) 1f else 0f)))
+            row.addView(bar, lp(MATCH, dp(5)).margins(t = dp(6)))
+            card.addView(row, lp().margins(b = dp(6)))
+        }
+        val left = poll.ends - System.currentTimeMillis()
+        val ends = if (poll.ended) "poll ended" else if (left < 3_600_000) "ends in ${left / 60_000 + 1}m" else if (left < 86_400_000) "ends in ${left / 3_600_000}h" else "ends in ${left / 86_400_000}d"
+        card.addView(label("${poll.voters} ${if (poll.voters == 1) "vote" else "votes"} · $ends" + if (poll.multi) " · pick any" else "", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp().margins(t = dp(2)))
+        card.setOnLongClickListener { menu(m); true }
+        return card
+    }
+
+    // ---- reactions ----
+    private fun react(m: Msg, e: String, on: Boolean? = null) {
+        if (m.pending) return
+        val p = JSONObject().put("conv", convId).put("id", m.id).put("emoji", e)
+        if (on != null) p.put("on", on)
+        Net.call("msg_react", p) { _, err -> if (err != null) toast(err) }
+    }
+
+    private fun customEmojiName(key: String): String? = server()?.emojis?.firstOrNull { "c:" + it.id == key }?.name
+
+    private fun reactionsRow(m: Msg): View {
+        val me = State.myName
+        val strip = horizontal()
+        for ((e, who) in m.reacts) {
+            val mine = me in who
+            val chip = horizontal().apply {
+                setPadding(dp(8), dp(3), dp(9), dp(3)); isClickable = true
+                background = pressable(rounded(if (mine) colorWithAlpha(Palette.ACCENT, 46) else Palette.PANEL, dp(12).toFloat(), if (mine) Palette.ACCENT else Palette.CARD_BORDER, dp(1)))
+                setOnClickListener { react(m, e, !mine) }
+                setOnLongClickListener {
+                    val name = if (e.startsWith("c:")) ":" + (customEmojiName(e) ?: "emoji") + ":" else e
+                    dialog().setTitle(name).setItems(who.map { State.user(it).name + "  @" + it }.toTypedArray()) { _, i -> Sheets.profile(this@ChatActivity, who[i], server()) }.show(); true
+                }
+            }
+            if (e.startsWith("c:")) chip.addView(ImageView(this).apply { contentDescription = customEmojiName(e); Assets.get(this@ChatActivity, e.substring(2)) { b -> if (b != null) setImageBitmap(b) } }, lp(dp(18), dp(18)))
+            else chip.addView(label(e, 15f), lp(WRAP, WRAP))
+            chip.addView(label("${who.size}", 12.5f, Fonts.bold(this), if (mine) Palette.WHITE else Palette.TEXT_DIM), lp(WRAP, WRAP).margins(l = dp(5)))
+            strip.addView(chip, lp(WRAP, WRAP).margins(r = dp(5)))
+        }
+        strip.addView(iconButton(R.drawable.ic_add_reaction, "add a reaction", Palette.TEXT_DIM, 17, 28) { reactionPicker(m) }.apply { background = pressable(rounded(Palette.PANEL, dp(12).toFloat())) }, lp(dp(34), dp(26)))
+        return android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) }
+    }
+
+    private fun reactionPicker(m: Msg) {
+        val box = vertical().apply { setPadding(dp(10), dp(12), dp(10), dp(10)) }
+        var d: android.app.Dialog? = null
+        val customs = server()?.emojis ?: emptyList()
+        if (customs.isNotEmpty() && prefs.customEmojis) {
+            val row = horizontal()
+            for (e in customs) row.addView(ImageView(this).apply {
+                setPadding(dp(6), dp(6), dp(6), dp(6)); contentDescription = ":${e.name}:"; isClickable = true; background = pressable(rounded(0, dp(10).toFloat()))
+                Assets.get(this@ChatActivity, e.id) { b -> if (b != null) setImageBitmap(b) }
+                setOnClickListener { d?.dismiss(); react(m, "c:" + e.id, true) }
+            }, lp(dp(42), dp(42)))
+            box.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, lp().margins(b = dp(6)))
+        }
+        if (!EmojiSet.loaded) EmojiSet.load(this)
+        box.addView(emojiPage(prefs.recentEmoji) { e -> prefs.addRecentEmoji(e); d?.dismiss(); react(m, e, true) }, lp(MATCH, dp(340)))
+        d = Sheets.sheet(this, box)
     }
 
     // ---- long press menu ----
     private fun menu(m: Msg) {
         if (m.pending || m.sys) return
         val mine = m.from == State.myName
-        val owner = (cid != null && State.serverOfChannel(cid!!)?.can("manage_messages") == true) || State.me?.isOwner == true
-        val items = mutableListOf("reply", "copy text", "view profile")
-        if (mine && m.text.isNotEmpty()) items.add("edit")
-        if (mine || owner) items.add("delete")
-        dialog().setItems(items.toTypedArray()) { _, i ->
-            when (items[i]) {
-                "reply" -> { replyTo = m; editing = null; replyText.text = "replying to ${State.user(m.from).name}: ${m.text.ifBlank { if (m.sticker != null) "a sticker" else "a picture" }}"; replyBar.gone(false); showKeyboard(input) }
-                "copy text" -> { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("message", m.text)); toast("copied") }
-                "view profile" -> Sheets.profile(this, m.from, server())
-                "edit" -> { editing = m; replyTo = null; input.tag = "edit"; input.setText(m.text); input.setSelection(m.text.length); replyText.text = "editing your message"; replyBar.gone(false); showKeyboard(input) }
-                "delete" -> {
-                    val go = { Net.call("msg_delete", "conv" to convId, "id" to m.id) { _, err -> if (err != null) toast(err) } }
-                    if (prefs.confirmDelete) confirm("delete this message?", "this can't be undone.", "delete", true) { go() } else go()
-                }
-            }
+        val sv = server()
+        val mod = (sv?.can("manage_messages") == true) || State.me?.isOwner == true
+        val box = vertical().apply { setPadding(dp(12), dp(14), dp(12), dp(12)) }
+        var d: android.app.Dialog? = null
+        fun go(f: () -> Unit) { d?.dismiss(); f() }
+        if (prefs.showReactions) {
+            val quick = horizontal().apply { setPadding(dp(4), 0, dp(4), dp(8)) }
+            for (e in prefs.quickReactions) quick.addView(label(e, 24f).apply {
+                gravity = Gravity.CENTER; isClickable = true; background = pressable(oval(Palette.PANEL))
+                setOnClickListener { go { react(m, e, m.reacts[e]?.contains(State.myName) != true) } }
+            }, lp(0, dp(48), 1f).margins(r = dp(4)))
+            quick.addView(iconButton(R.drawable.ic_add_reaction, "more reactions", Palette.WHITE, 22, 48) { go { reactionPicker(m) } }.apply { background = pressable(oval(Palette.PANEL)) }, lp(dp(48), dp(48)))
+            box.addView(quick, lp())
+        }
+        box.addView(sheetRow(R.drawable.ic_reply, "reply") { go { replyTo = m; editing = null; replyText.text = "replying to ${State.user(m.from).name}: ${preview(m)}"; replyBar.gone(false); showKeyboard(input) } }, lp())
+        box.addView(sheetRow(R.drawable.ic_forward, "forward") { go { forward(m) } }, lp())
+        if (m.text.isNotEmpty()) box.addView(sheetRow(R.drawable.ic_content_copy, "copy text") { go { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("message", m.text)); toast("copied") } }, lp())
+        if (canPin()) box.addView(sheetRow(R.drawable.ic_push_pin, if (m.pinned) "unpin" else "pin") { go { Net.call("msg_pin", "conv" to convId, "id" to m.id, "on" to !m.pinned) { _, err -> if (err != null) toast(err) else toast(if (m.pinned) "unpinned" else "pinned") } } }, lp())
+        if (mine && m.text.isNotEmpty()) box.addView(sheetRow(R.drawable.ic_edit, "edit") { go { editing = m; replyTo = null; input.tag = "edit"; input.setText(m.text); input.setSelection(input.text.length); replyText.text = "editing your message"; replyBar.gone(false); showKeyboard(input) } }, lp())
+        if (m.poll != null && !m.poll.ended && (mine || mod)) box.addView(sheetRow(R.drawable.ic_timer, "end poll now") { go { Net.call("poll_end", "conv" to convId, "id" to m.id) { _, err -> if (err != null) toast(err) } } }, lp())
+        box.addView(sheetRow(R.drawable.ic_person, "view profile") { go { Sheets.profile(this, m.from, sv) } }, lp())
+        if (mine || mod) box.addView(sheetRow(R.drawable.ic_delete, "delete", Palette.RED) { go {
+            val del = { Net.call("msg_delete", "conv" to convId, "id" to m.id) { _, err -> if (err != null) toast(err) } }
+            if (prefs.confirmDelete) confirm("delete this message?", "this can't be undone.", "delete", true) { del() } else del()
+        } }, lp())
+        if (!mine && !State.user(m.from).bot) box.addView(sheetRow(R.drawable.ic_flag, "report", Palette.RED) { go { Reports.open(this, "this message", JSONObject().put("kind", "msg").put("conv", convId).put("id", m.id)) } }, lp())
+        d = Sheets.sheet(this, box)
+    }
+
+    /** Sends a copy of a message to a friend or a channel. */
+    private fun forward(m: Msg) {
+        val targets = ArrayList<Pair<String, JSONObject>>()
+        for (f in State.friends().sortedBy { it.name.lowercase() }) targets.add("${f.name} (@${f.u})" to JSONObject().put("to", f.u))
+        for (s in State.servers.values) if (s.can("send_messages")) for (ch in s.channels) if (!ch.isVoice && (!ch.readonly || s.can("manage_channels"))) targets.add("${s.name} · #${ch.name}" to JSONObject().put("cid", ch.id))
+        if (targets.isEmpty()) { toast("add a friend or join a server first"); return }
+        dialog().setTitle("forward to").setItems(targets.map { it.first }.toTypedArray()) { _, i ->
+            val p = JSONObject(targets[i].second.toString()).put("nonce", Keys.nonce())
+            if (m.text.isNotEmpty()) p.put("text", m.text)
+            m.img?.let { p.put("img", it) }
+            m.sticker?.let { p.put("sticker", it.id) }
+            m.poll?.let { p.put("text", "poll: " + it.q + "\n" + it.opts.joinToString("\n") { o -> "• $o" }) }
+            if (m.hasImg && m.img == null && m.text.isEmpty()) { toast("that picture hasn't loaded yet"); return@setItems }
+            Net.call(if (p.has("to")) "dm_send" else "ch_send", p) { _, err -> toast(err ?: "forwarded to ${targets[i].first}") }
         }.show()
     }
 
@@ -449,7 +681,7 @@ class ChatActivity : BaseActivity() {
         val col = vertical()
         if (m.replyTo != null) {
             val orig = State.conv(convId).msgs.firstOrNull { it.id == m.replyTo }
-            col.addView(label("↪ " + (orig?.let { "${State.user(it.from).name}: ${it.text.ifBlank { if (it.sticker != null) "a sticker" else "a picture" }}" } ?: "a message that isn't loaded"), 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(b = dp(2)))
+            col.addView(label("↪ " + (orig?.let { "${State.user(it.from).name}: ${preview(it)}" } ?: "a message that isn't loaded"), 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(b = dp(2)))
         }
         if (!grouped) {
             val head = horizontal()
@@ -495,6 +727,12 @@ class ChatActivity : BaseActivity() {
                 } else col.addView(label("picture", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
             }
         }
+        m.poll?.let { col.addView(pollView(m, it), lp().margins(t = dp(4))) }
+        if (prefs.showReactions && m.reacts.isNotEmpty()) col.addView(reactionsRow(m), lp().margins(t = dp(5)))
+        if (m.pinned) col.addView(horizontal().apply {
+            addIcon(icon(R.drawable.ic_push_pin, Palette.TEXT_MUTED, 12, 14), 14)
+            addView(label("pinned", 11f, Fonts.regular(this@ChatActivity), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(l = dp(3)))
+        }, lp().margins(t = dp(3)))
         row.addView(col, lp(0, WRAP, 1f).margins(l = if (prefs.showAvatars) dp(12) else 0))
         return row
     }

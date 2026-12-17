@@ -2,6 +2,74 @@
 
 Each version here becomes a GitHub release with the APK attached. The newest is at the top.
 
+## 0.6.0
+
+The launch update: Twemoji everywhere, reactions, polls, pins, search, forwarding, reporting, and a lot more for calls.
+
+### Twemoji everywhere
+- Every emoji in turnip is now Twemoji: flat, clean and the same on every phone.
+- That covers messages, names, bios, server and channel names, pop-ups, the emoji picker, and even the box you type in, as you type.
+- All 3,372 emoji are included, skin tones and newer emoji too.
+- Settings > chat > twemoji turns it off if you'd rather see your phone's own emoji.
+- The download is about 11 MB smaller, because Twemoji pictures are lighter than the old 3D emoji.
+
+### Reactions
+- Long-press any message to react. Six quick reactions sit at the top, and "more" opens every emoji.
+- Reactions show under the message with a count. Yours are highlighted, and tapping one adds or takes back yours.
+- Long-press a reaction to see who added it.
+- In servers you can react with the server's own emojis too.
+- Pick your own six quick reactions in Settings > chat > reactions, or hide reactions there.
+
+### Polls
+- Tap + in any chat and pick "make a poll".
+- Ask a question with 2 to 10 answers, and run it for 1 hour, 4 hours, a day, 3 days or a week.
+- You can let people pick more than one answer.
+- Results show as bars with percentages as votes come in. Tap an answer to vote, and tap it again to take your vote back.
+- The person who made the poll, or a moderator, can end it early.
+
+### Pins
+- Pin important messages from the long-press menu. In servers this needs the manage messages permission; in DMs both of you can pin.
+- The pin button at the top of a chat lists everything pinned. Tap one to jump to it.
+- Up to 50 pins per chat.
+
+### Search
+- Search now looks through the whole chat on the server, not just what's loaded on your phone.
+- Search for words, for someone's messages, or both. Tap a result to jump to it.
+
+### Forward
+- Send a copy of any message, picture or sticker to a friend or another channel from the long-press menu.
+
+### Calls and voice
+- **Small call window:** leave turnip during a video call or a voice chat with video and it keeps going in a small window over your other apps (Android 8 and newer). There's also a button for it in calls.
+- **Screen share with sound:** people now hear the videos and games you play while you share your screen (Android 10 and newer; a few apps don't allow it). Turn it off in Settings > calls.
+- **Volume for each person:** long-press someone in a call or a voice chat to make them louder or quieter, from silent to twice as loud. Only you hear the change, and turnip remembers it.
+- **Push to talk:** in voice chats, hold the talk button to speak. Turn it on in Settings > voice.
+- **Noise suppression, echo cancellation and automatic volume** now also apply to calls, not just voice chats.
+- Group video still works in voice chats: everyone in a voice channel can turn on their camera or share their screen.
+
+### Safety
+- **Report** a message, an account or a server: long-press a message, open someone's profile, or use the server's menu.
+- Pick what's wrong (spam, harassment, hate, adult content, threats, someone who may hurt themselves, scams, impersonation, someone under 13, or something else) and add a note.
+- Reports go only to the turnip owner, who sees the message (and its picture), and can delete it, suspend the account, take a server off explore, or close the report.
+- **Community guidelines:** a short set of rules for everyone, shown at sign-up and in Settings > about.
+
+### Updates and welcome
+- When a new turnip is out, the owner can post a notice, and people on older versions get a card once with a link to download it.
+- Settings > about > check for updates.
+- A short welcome tour shows once, and you can see it again from Settings > about.
+
+### For the owner (@alijahpatton)
+- A reports list on the owner page, with a pop-up when a new report arrives.
+- Post or take down the "new version" notice.
+
+### Server
+- New: reactions, pins, polls, search, reports and update notices, all with the same limits and permission checks as everything else.
+- Tested on Node and on Cloudflare's own runtime (55 checks).
+
+### Not tried on a phone yet
+- This version was built and checked on a computer, not on a real phone.
+- Phone notifications and Android's own pop-up boxes still use the phone's emoji, because Android draws those.
+
 ## 0.5.1
 
 The same app as 0.5.0, released again so the full notes for that big update show here. Nothing in the app changed.

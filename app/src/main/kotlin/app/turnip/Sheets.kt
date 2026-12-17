@@ -1,5 +1,6 @@
 package app.turnip
 
+import org.json.JSONObject
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -145,6 +146,9 @@ object Sheets {
                         }
                     }
                 }, lp(WRAP, WRAP))
+                more.addView(a.linkText("report").apply {
+                    setOnClickListener { d.dismiss(); Reports.open(a, u.name, JSONObject().put("kind", "user").put("u", u.u)) }
+                }, lp(WRAP, WRAP).margins(l = a.dp(12)))
             }
             body.addView(more, lp())
         }

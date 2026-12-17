@@ -161,7 +161,8 @@ object Popup {
     }
 
     /** A centred turnip card for bigger news: a server's welcome, an announcement from turnip. */
-    fun card(a: BaseActivity, title: String, text: String, banner: Server? = null, badge: Int? = null, button: String = "got it"): Dialog {
+    fun card(a: BaseActivity, title: String, text: String, banner: Server? = null, badge: Int? = null, button: String = "got it",
+             onButton: (() -> Unit)? = null, second: String? = null, onSecond: (() -> Unit)? = null): Dialog {
         val d = Dialog(a)
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         val box = a.vertical().apply { background = rounded(Palette.PANEL, a.dp(22).toFloat(), Palette.CARD_BORDER, a.dp(1)) }
@@ -174,8 +175,12 @@ object Popup {
         inner.addView(ScrollView(a).apply {
             addView(a.label(text, 14f, Fonts.regular(a), Palette.TEXT_DIM).apply { setLineSpacing(0f, 1.25f) })
         }, lp(MATCH, WRAP).margins(t = a.dp(8)))
-        val ok = a.primaryButton(button).apply { setOnClickListener { d.dismiss() } }
+        val ok = a.primaryButton(button).apply { setOnClickListener { d.dismiss(); onButton?.invoke() } }
         inner.addView(ok, lp().margins(t = a.dp(16)))
+        if (second != null) inner.addView(a.label(second, 14f, Fonts.bold(a), Palette.TEXT_DIM).apply {
+            gravity = android.view.Gravity.CENTER; setPadding(0, a.dp(12), 0, a.dp(4)); isClickable = true
+            setOnClickListener { d.dismiss(); onSecond?.invoke() }
+        }, lp())
         box.addView(inner, lp())
         d.setContentView(box)
         d.window?.apply {

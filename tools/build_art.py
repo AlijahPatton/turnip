@@ -2,7 +2,8 @@
 """
 Builds turnip's built-in art from openly licensed npm packages (all MIT):
   emoji-datasource            emoji names, categories and order
-  @lobehub/fluent-emoji-3d    Microsoft Fluent Emoji (3D), used as turnip's emoji set
+  @lobehub/fluent-emoji-3d    Fluent Emoji 3D (turnip 0.5 emoji; since 0.6 the emoji pictures come from
+                              tools/twemoji, run it after this script to swap them in)
   @lobehub/fluent-emoji-anim-1..4   animated Fluent Emoji, used for the built-in sticker packs
 Usage: npm pack those packages, unpack each into <src>/<name>/package, then
   python3 tools/build_art.py <src> app/src/main/assets server/builtin-stickers.json

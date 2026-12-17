@@ -139,7 +139,7 @@ class SignUpActivity : BaseActivity() {
     }
 
     private fun termsText(): SpannableString {
-        val text = "i have read and agreed to the terms of service and privacy policy."
+        val text = "i have read and agreed to the terms of service, privacy policy and community guidelines."
         val s = SpannableString(text)
         fun link(word: String, title: String, body: String) {
             val start = text.indexOf(word)
@@ -150,6 +150,7 @@ class SignUpActivity : BaseActivity() {
         }
         link("terms of service", "terms of service", Legal.TERMS)
         link("privacy policy", "privacy policy", Legal.PRIVACY)
+        link("community guidelines", "community guidelines", Guide.GUIDELINES)
         return s
     }
 }

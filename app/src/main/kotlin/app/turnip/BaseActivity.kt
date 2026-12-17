@@ -44,7 +44,7 @@ abstract class BaseActivity : Activity() {
         Net.onSignedOut = signedOut
         Popup.attach(this)
         if (lookKey() != look) { Palette.apply(this); recreate() }
-        State.showAnnouncement(this)
+        State.showAnnouncement(this); State.showUpdate(this)
     }
 
     override fun onPause() { super.onPause(); Popup.detach(this) }

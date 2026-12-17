@@ -147,9 +147,9 @@ fun Context.label(
     sizeSp: Float = 14f,
     font: Typeface = Fonts.regular(this),
     color: Int = Palette.WHITE,
-): TextView = TextView(this).apply {
-    this.text = text
+): TextView = EmojiTextView(this).apply {
     setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp * Prefs.get(this@label).textScale)
+    this.text = text
     typeface = font
     setTextColor(color)
     includeFontPadding = false
@@ -231,6 +231,7 @@ fun Context.field(hint: String, mono: Boolean = false, multiline: Boolean = fals
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
     }
+    if (!mono) twemoji()
 }
 
 /** The rounded dark card with a grey border used on the sign up, key and log in screens. */

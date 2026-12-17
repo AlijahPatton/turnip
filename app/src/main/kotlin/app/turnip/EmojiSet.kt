@@ -19,8 +19,9 @@ import android.widget.TextView
 import org.json.JSONArray
 
 /**
- * turnip's emoji set: every emoji drawn as Fluent Emoji 3D art (assets/emoji/<code>.webp),
- * so they look the same on every phone. emoji.tsv lists code, file, name, category and order.
+ * turnip's emoji set: every emoji drawn as Twemoji (assets/emoji/<code>.webp, flat art by Twitter and
+ * the jdecked/twemoji project, CC-BY 4.0), so they look the same on every phone.
+ * emoji.tsv lists code, file, name, category and order.
  */
 object EmojiSet {
     class E(val text: String, val file: String, val name: String, val category: String, val order: Int)
@@ -74,11 +75,11 @@ object EmojiSet {
     }
 
     fun bitmap(ctx: Context, file: String, size: Int): Bitmap? {
-        val bucket = if (size <= 48) 48 else if (size <= 96) 96 else 256
+        val bucket = if (size <= 48) 48 else if (size <= 96) 96 else 160
         val k = "$file@$bucket"
         cache.get(k)?.let { return it }
         return try {
-            val sample = if (bucket <= 48) 4 else if (bucket <= 96) 2 else 1
+            val sample = if (bucket <= 48) 2 else 1
             val b = ctx.assets.open("emoji/$file.webp").use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) } ?: return null
             val s = if (b.width > bucket) Bitmap.createScaledBitmap(b, bucket, bucket, true).also { if (it !== b) b.recycle() } else b
             cache.put(k, s); s
@@ -112,11 +113,35 @@ object EmojiSet {
         }
     }
 
+    /** True when [t] might hold an emoji, so plain text skips the slower look. */
+    fun hasCandidate(t: CharSequence): Boolean { for (i in t.indices) { val c = t[i]; if (c.code >= 0x2000 || c == '\u00A9' || c == '\u00AE') return true }; return false }
+
     fun apply(tv: TextView, size: Int = (tv.textSize * 1.3f).toInt()) {
         if (!Prefs.get(tv.context).turnipEmoji) return
         val sb = android.text.SpannableStringBuilder(tv.text)
         decorate(tv.context, sb, size); tv.text = sb
     }
+}
+
+/** A TextView that draws every emoji in it with Twemoji. Every label in turnip is one of these. */
+open class EmojiTextView(ctx: Context) : TextView(ctx) {
+    override fun setText(text: CharSequence?, type: BufferType?) {
+        if (text != null && text.isNotEmpty() && EmojiSet.hasCandidate(text) && Prefs.get(context).turnipEmoji) {
+            val sb: Spannable = if (text is Spannable) text else android.text.SpannableString(text)
+            EmojiSet.decorate(context, sb, (textSize * 1.25f).toInt())
+            super.setText(sb, BufferType.SPANNABLE)
+        } else super.setText(text, type)
+    }
+}
+
+/** Keeps Twemoji in a text box as you type. */
+fun android.widget.EditText.twemoji() {
+    if (!Prefs.get(context).turnipEmoji) return
+    addTextChangedListener(object : android.text.TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        override fun afterTextChanged(e: android.text.Editable) { if (EmojiSet.hasCandidate(e)) EmojiSet.decorate(context, e, (textSize * 1.25f).toInt()) }
+    })
 }
 
 /** One emoji drawn from turnip's emoji set. */

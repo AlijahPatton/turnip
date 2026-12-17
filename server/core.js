@@ -7,7 +7,7 @@
 const crypto = require('node:crypto');
 const { Buffer } = require('node:buffer');
 
-const VERSION = '0.5.0';
+const VERSION = '0.6.0';
 // turnip's own sticker packs ship inside the app; ids look like "t:pack/name".
 const BUILTIN_STICKERS = new Set(require('./builtin-stickers.json'));
 const RTC_KINDS = ['ring', 'accept', 'decline', 'busy', 'end', 'offer', 'answer', 'ice', 'media'];
@@ -37,6 +37,8 @@ const DEFAULT_PERMS = ['send_messages', 'attach_files', 'use_stickers', 'speak',
 // Random looks for new servers: two colours and a banner pattern.
 const THEMES = [['#F2C400', '#1A1A1A'], ['#A080C2', '#1B1426'], ['#8BB678', '#101A0C'], ['#EF4444', '#1F0A0A'], ['#3B82F6', '#0B1530'],
   ['#14B8A6', '#06201D'], ['#EC4899', '#250A18'], ['#F59E0B', '#24170A'], ['#9D74E0', '#F2C400'], ['#22C55E', '#0E1E14'], ['#FFFFFF', '#2B2B2B']];
+const REPORT_REASONS = ['spam', 'harassment', 'hate', 'nsfw', 'violence', 'self_harm', 'scam', 'impersonation', 'underage', 'other'];
+const PIN_CAP = 50;
 const PATTERNS = ['stripes', 'dots', 'waves', 'grid', 'diagonal', 'stars', 'plain', 'aurora'];
 
 function createHub(store, env = {}) {
@@ -48,7 +50,7 @@ const sockets = new Map();   // username -> Set<conn>
 const voice = new Map();     // channel id -> Set<username>
 const limits = new Map();    // rate limit buckets: key -> {n, reset}
 const slow = new Map();      // `${cid}|${user}` -> last send time, for slow mode
-let meta = { announce: null };
+let meta = { announce: null, update: null, reports: [] };
 
 // ---------- helpers ----------
 const now = () => Date.now();
@@ -216,7 +218,16 @@ function makeMsg(from, p, s) {
     if (s && !can(s, from, 'use_stickers')) fail('you can\'t use stickers here');
     sticker = { id: st.id, name: st.name };
   }
-  if (!text && !img && !sticker) fail('empty message');
+  let poll = null;
+  if (p.poll && typeof p.poll === 'object') {
+    const q = clip(p.poll.q, 120).trim();
+    const opts = [...new Set((Array.isArray(p.poll.opts) ? p.poll.opts : []).map(o => clip(o, 60).trim()).filter(Boolean))].slice(0, 10);
+    if (!q) fail('give your poll a question'); if (opts.length < 2) fail('a poll needs at least 2 answers');
+    const hours = Math.max(1, Math.min(168, Number(p.poll.hours) || 24));
+    poll = { q, opts, multi: !!p.poll.multi, ends: now() + hours * 3600000, votes: {} };
+    if (s && filtered(s, q + ' ' + opts.join(' '))) fail('that poll has a word this server blocks');
+  }
+  if (!text && !img && !sticker && !poll) fail('empty message');
   if (s) {
     if (img && !can(s, from, 'attach_files')) fail('you can\'t send pictures here');
     if (/@(everyone|here)\b/i.test(text) && !can(s, from, 'mention_everyone')) text = text.replace(/@(everyone|here)\b/gi, '@\u200b$1');
@@ -225,6 +236,7 @@ function makeMsg(from, p, s) {
   const m = { id: rid(), from, text, ts: now() };
   if (img) m.img = img;
   if (sticker) m.sticker = sticker;
+  if (poll) m.poll = poll;
   if (p.replyTo) m.replyTo = str(p.replyTo, 20);
   if (p.nonce) m.nonce = str(p.nonce, 40);
   return m;
@@ -291,7 +303,7 @@ function lockCheck(name, limitN, ms) {
 const ipKey = c => 'ip:' + (c.ip || 'unknown');
 function goodKey(k) { return typeof k === 'string' && k.length >= 20 && k.length <= 200; }
 
-H.hello = () => ({ server: 'turnip', version: VERSION });
+H.hello = () => ({ server: 'turnip', version: VERSION, update: meta.update || null });
 H.check_username = (c, p) => {
   limit(ipKey(c) + ':check', 120, 60000);
   const n = str(p.username, 40).toLowerCase();
@@ -525,6 +537,105 @@ H.msg_edit = authed(async (c, p, u) => {
   m.text = text; m.edited = now(); saveConv(id);
   const ev = { ev: 'msg_edited', conv: id, msg: await withImg(m) };
   if (s) emitMany(s.members, ev); else emitMany(id.slice(3).split('|'), ev); return {};
+});
+// reactions, pins, polls and search, for any message the person can see
+function msgFor(c, p) {
+  const { id, s } = findConvFor(c, str(p.conv, 80)); const mid = str(p.id, 20);
+  const m = (convs.get(id) || []).find(x => x.id === mid); if (!m) fail('that message is gone');
+  return { id, s, m };
+}
+const convMembers = (id, s) => s ? s.members : id.slice(3).split('|');
+function dmOpen(u, id) {
+  const other = id.slice(3).split('|').find(x => x !== u.u); const o = users.get(other);
+  if (o && ((o.blocked || []).includes(u.u) || (u.blocked || []).includes(o.u))) fail('you can\'t do that with this person');
+}
+const CUSTOM_REACT = /^c:[A-Za-z0-9_-]{6,20}$/;
+function goodReaction(e, s) {
+  if (CUSTOM_REACT.test(e)) { if (!s || !(s.emojis || []).some(x => x.id === e.slice(2))) fail('that emoji isn\'t from this server'); return; }
+  const cps = [...e];
+  if (!cps.length || cps.length > 12 || /[\s<>:@#A-Za-z0-9]/.test(e.replace(/[\u0023\u002A\u0030-\u0039]\uFE0F?\u20E3/g, ''))) fail('that isn\'t an emoji');
+  if (!cps.some(ch => ch.codePointAt(0) >= 0x2000 || ch === '\u00A9' || ch === '\u00AE')) fail('that isn\'t an emoji');
+}
+H.msg_react = authed((c, p, u) => {
+  limit('user:' + u.u + ':react', 60, 60000, 'slow down a little');
+  const { id, s, m } = msgFor(c, p);
+  if (s && (!can(s, u.u, 'send_messages') || timedOut(s, u.u))) fail('you can\'t react here right now');
+  if (!s) dmOpen(u, id);
+  const e = str(p.emoji, 32); goodReaction(e, s);
+  const r = m.reacts || {}; const list = has(r, e) ? r[e] : [];
+  const on = p.on === undefined ? !list.includes(u.u) : !!p.on;
+  if (on && !list.includes(u.u)) {
+    if (!has(r, e) && Object.keys(r).length >= 20) fail('this message has too many reactions');
+    r[e] = [...list, u.u].slice(-500);
+  } else if (!on) { const left = list.filter(x => x !== u.u); if (left.length) r[e] = left; else delete r[e]; }
+  if (Object.keys(r).length) m.reacts = r; else delete m.reacts;
+  saveConv(id); emitMany(convMembers(id, s), { ev: 'msg_reacts', conv: id, id: m.id, reacts: m.reacts || {} }); return {};
+});
+H.msg_pin = authed((c, p, u) => {
+  const { id, s, m } = msgFor(c, p);
+  if (s && !can(s, u.u, 'manage_messages')) fail('you need manage messages to pin');
+  if (!s) dmOpen(u, id);
+  if (p.on) {
+    if ((convs.get(id) || []).filter(x => x.pinned).length >= PIN_CAP && !m.pinned) fail('you can pin up to ' + PIN_CAP + ' messages, unpin one first');
+    m.pinned = { by: u.u, ts: now() };
+  } else delete m.pinned;
+  if (s) { audit(s, u.u, (p.on ? 'pinned' : 'unpinned') + ' a message from @' + m.from); saveServer(s); }
+  saveConv(id); emitMany(convMembers(id, s), { ev: 'msg_pinned', conv: id, id: m.id, pinned: m.pinned || null, by: u.u }); return {};
+});
+H.pins = authed(async (c, p) => {
+  const { id } = findConvFor(c, str(p.conv, 80));
+  return { msgs: await Promise.all((convs.get(id) || []).filter(m => m.pinned).sort((a, b) => b.pinned.ts - a.pinned.ts).map(withImg)) };
+});
+H.msg_search = authed(async (c, p, u) => {
+  limit('user:' + u.u + ':search', 30, 60000, 'slow down a little');
+  const { id } = findConvFor(c, str(p.conv, 80));
+  const q = clip(p.q, 80).trim().toLowerCase(); const from = str(p.from, 40).toLowerCase().replace(/^@/, '');
+  if (q.length < 2 && !from) fail('type at least 2 letters');
+  const hits = (convs.get(id) || []).filter(m => (!from || m.from === from) && (!q || (m.text || '').toLowerCase().includes(q) || (m.poll && m.poll.q.toLowerCase().includes(q))));
+  return { msgs: await Promise.all(hits.slice(-50).reverse().map(withImg)), total: hits.length };
+});
+H.poll_vote = authed((c, p, u) => {
+  limit('user:' + u.u + ':vote', 60, 60000, 'slow down a little');
+  const { id, s, m } = msgFor(c, p); if (!m.poll) fail('that isn\'t a poll');
+  if (s && (!can(s, u.u, 'send_messages') || timedOut(s, u.u))) fail('you can\'t vote here right now');
+  if (!s) dmOpen(u, id);
+  if (m.poll.ends <= now()) fail('this poll has ended');
+  const picks = (Array.isArray(p.opts) ? p.opts : [p.opt]).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n < m.poll.opts.length);
+  const chosen = [...new Set(m.poll.multi ? picks : picks.slice(0, 1))];
+  if (chosen.length) m.poll.votes[u.u] = chosen; else delete m.poll.votes[u.u];
+  saveConv(id); emitMany(convMembers(id, s), { ev: 'msg_poll', conv: id, id: m.id, poll: m.poll }); return { poll: m.poll };
+});
+H.poll_end = authed((c, p, u) => {
+  const { id, s, m } = msgFor(c, p); if (!m.poll) fail('that isn\'t a poll');
+  if (m.from !== u.u && !(s && can(s, u.u, 'manage_messages'))) fail('only the person who made the poll can end it');
+  m.poll.ends = Math.min(m.poll.ends, now()); saveConv(id);
+  emitMany(convMembers(id, s), { ev: 'msg_poll', conv: id, id: m.id, poll: m.poll }); return { poll: m.poll };
+});
+
+// reports go to the turnip owner, who can act on them from the owner page
+H.report = authed((c, p, u) => {
+  limit('user:' + u.u + ':report', 12, 3600000, 'you\'ve sent a lot of reports, wait a bit');
+  const kind = str(p.kind, 10), reason = str(p.reason, 20), note = clip(p.note, 500).trim();
+  if (!REPORT_REASONS.includes(reason)) fail('pick a reason');
+  let target, snap;
+  if (kind === 'msg') {
+    const { id, s, m } = msgFor(c, p); if (m.from === u.u) fail('you can\'t report your own message');
+    target = { conv: id, id: m.id, sid: s ? s.id : null };
+    snap = { from: m.from, text: clip(m.text || '', 600), ts: m.ts, sticker: m.sticker ? m.sticker.name : null, img: !!(m.img || m.hasImg), poll: m.poll ? m.poll.q : null, server: s ? s.name : null };
+  } else if (kind === 'user') {
+    const n = str(p.u, 40).toLowerCase(); const x = users.get(n); if (!x || n === u.u || n === BOT) fail('you can\'t report that account');
+    target = { u: n }; snap = { name: x.name, bio: clip(x.bio || '', 200), pronouns: x.pronouns || '' };
+  } else if (kind === 'server') {
+    const s = servers.get(str(p.sid, 20)); if (!s || !(s.members.includes(u.u) || s.isPublic)) fail('no such server');
+    target = { sid: s.id }; snap = { name: s.name, owner: s.owner, desc: clip(s.desc || '', 200), count: s.members.length };
+  } else fail('bad report');
+  const key = kind + ':' + (target.id || target.u || target.sid);
+  meta.reports = meta.reports || [];
+  if (meta.reports.some(r => r.by === u.u && r.key === key && !r.done)) return { already: true };
+  meta.reports.unshift({ id: rid(), key, kind, target, snap, reason, note, by: u.u, ts: now(), done: false });
+  meta.reports = meta.reports.slice(0, 300); saveMeta();
+  emit(OWNER, { ev: 'reports', open: meta.reports.filter(r => !r.done).length });
+  return {};
 });
 H.typing = authed((c, p, u) => {
   if (!allow('user:' + u.u + ':typing', 30, 60000)) return {};
@@ -814,7 +925,8 @@ H.ch_history = authed((c, p) => {
 
 // ---------- the app owner's tools ----------
 H.owner_stats = ownerOnly(() => ({ users: users.size - 1, servers: servers.size, online: sockets.size,
-  publicServers: [...servers.values()].filter(s => s.isPublic).length, announce: meta.announce }));
+  publicServers: [...servers.values()].filter(s => s.isPublic).length, announce: meta.announce, update: meta.update || null,
+  reports: (meta.reports || []).filter(r => !r.done).length }));
 H.owner_find = ownerOnly((c, p) => {
   const q = str(p.q, 40).toLowerCase();
   const us = [...users.values()].filter(x => x.u !== BOT && (x.u.includes(q) || (x.name || '').toLowerCase().includes(q))).slice(0, 30).map(x => pub(x.u));
@@ -845,6 +957,36 @@ H.owner_announce = ownerOnly((c, p) => {
   meta.announce = { id: rid(), title, text, ts: now() }; saveMeta();
   for (const n of sockets.keys()) emit(n, { ev: 'announce', announce: meta.announce });
   return { announce: meta.announce };
+});
+
+H.owner_reports = ownerOnly(async (c, p) => {
+  const list = (meta.reports || []).filter(r => p.all ? true : !r.done).slice(0, 100);
+  return { open: (meta.reports || []).filter(r => !r.done).length, reports: await Promise.all(list.map(async r => {
+    const out = { ...r }; delete out.key;
+    if (r.kind === 'msg') { const m = (convs.get(r.target.conv) || []).find(x => x.id === r.target.id); out.gone = !m; if (m && m.hasImg && !r.done) out.img = (await withImg(m)).img; }
+    return out;
+  })) };
+});
+H.owner_report_done = ownerOnly((c, p) => {
+  const r = (meta.reports || []).find(x => x.id === str(p.id, 20)); if (!r) fail('no such report');
+  r.done = true; r.doneTs = now(); r.action = clip(p.action, 80); saveMeta(); return { open: meta.reports.filter(x => !x.done).length };
+});
+H.owner_delete_msg = ownerOnly((c, p, u) => {
+  const id = str(p.conv, 80), mid = str(p.id, 20); const arr = convs.get(id) || []; const i = arr.findIndex(m => m.id === mid); if (i < 0) return {};
+  const s = id.startsWith('ch:') ? serverOfChannel(id.slice(3)) : null;
+  if (s) { audit(s, u.u, 'turnip removed a message from @' + arr[i].from); saveServer(s); }
+  dropImg(arr[i]); arr.splice(i, 1); saveConv(id); const ev = { ev: 'msg_deleted', conv: id, id: mid };
+  if (s) emitMany(s.members, ev); else if (id.startsWith('dm:')) emitMany(id.slice(3).split('|'), ev); return {};
+});
+// the "a new version is out" notice every app shows; the link must be https
+H.owner_update = ownerOnly((c, p) => {
+  if (p.clear) { meta.update = null; saveMeta(); return {}; }
+  const version = str(p.version, 20).trim(), url = str(p.url, 300).trim(), notes = clip(p.notes, 600).trim();
+  if (!/^\d+\.\d+(\.\d+)?$/.test(version)) fail('version should look like 0.6.1');
+  if (!/^https:\/\/[^\s/$.?#][^\s]*$/i.test(url)) fail('the download link has to start with https://');
+  meta.update = { version, url, notes, ts: now() }; saveMeta();
+  for (const n of sockets.keys()) emit(n, { ev: 'update', update: meta.update });
+  return { update: meta.update };
 });
 
 // voice
@@ -934,7 +1076,7 @@ function load(entries) {
       servers.set(v.id, v);
     }
     else if (k.startsWith('conv:')) convs.set(k.slice(5), v);
-    else if (k === 'meta:main') meta = { announce: null, ...v };
+    else if (k === 'meta:main') meta = { announce: null, update: null, reports: [], ...v };
   }
   ensureBot();
 }
@@ -945,7 +1087,7 @@ function countIp(c, d) { const k = c.ip || 'unknown'; const n = (perIp.get(k) ||
 function open(c) {
   c.user = null; c.voice = null; c.deaf = false; c.bucket = 40; c.last = now(); c.opened = now(); c.anon = 0; c.counted = true;
   if (countIp(c, 1) > 20 && c.ip) { try { c.close(4029, 'too many connections'); } catch (_) {} return; }
-  send(c, { ev: 'hello', version: VERSION });
+  send(c, { ev: 'hello', version: VERSION, update: meta.update || null });
 }
 // A connection that outlived a restart of the hub. Its user, voice channel and deafen state came back with it.
 function restore(c) {

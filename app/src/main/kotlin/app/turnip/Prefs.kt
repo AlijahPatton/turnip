@@ -54,9 +54,12 @@ class Prefs private constructor(ctx: Context) {
     val showStickers get() = b("show_stickers", true)
     val bigEmoji get() = b("big_emoji", true)
     val inviteLinks get() = b("invite_links", true)
-    /** draw emoji with turnip's own emoji set instead of the phone's */
+    /** draw emoji everywhere with Twemoji instead of the phone's own emoji */
     val turnipEmoji get() = b("turnip_emoji", true)
     val animateStickers get() = b("animate_stickers", true) && motion != "off"
+    /** the quick reactions shown when you long-press a message */
+    val quickReactions: List<String> get() = s("quick_reactions", "👍 ❤️ 😂 😮 😢 🔥").split(' ').filter { it.isNotEmpty() }.take(6)
+    val showReactions get() = b("show_reactions", true)
     /** open the photo editor after picking a picture */
     val photoEditor get() = b("photo_editor", true)
     /** The emoji picked most recently, newest first (up to 24). */
@@ -104,6 +107,15 @@ class Prefs private constructor(ctx: Context) {
     var seenAnnounce: String
         get() = s("seen_announce", "")
         set(v) = set("seen_announce", v)
+    /** the newest update notice the person closed, so it isn't shown again */
+    var skippedUpdate: String
+        get() = s("skipped_update", "")
+        set(v) = set("skipped_update", v)
+    val updateNotices get() = b("update_notices", true)
+    /** the welcome tour, shown once on a new install */
+    var seenTour: Boolean
+        get() = b("seen_tour", false)
+        set(v) = set("seen_tour", v)
 
     // advanced
     val devMode get() = b("dev_mode", false)
@@ -115,6 +127,15 @@ class Prefs private constructor(ctx: Context) {
     val echoCancel get() = b("echo_cancel", true)
     val autoGain get() = b("auto_gain", true)
     val keepScreenOn get() = b("keep_screen_on", true)
+    /** share the sound playing on the phone along with the screen (Android 10 and newer) */
+    val shareAudio get() = b("share_audio", true)
+    /** keep a small call window when you leave the app */
+    val pip get() = b("pip", true)
+    /** voice channels: talk only while you hold the button */
+    val pushToTalk get() = b("push_to_talk", false)
+    /** how loud each person is for you, 0 to 2 (1 is normal) */
+    fun volumeOf(u: String): Float = sp.getFloat("vol_$u", 1f)
+    fun setVolume(u: String, v: Float) = sp.edit().putFloat("vol_$u", v).apply()
 
     companion object {
         /** The turnip server on Cloudflare, put in by the GitHub build. Stored scrambled, and never shown in the app. */

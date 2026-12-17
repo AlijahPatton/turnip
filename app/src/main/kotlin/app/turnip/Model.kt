@@ -59,6 +59,10 @@ data class Msg(
     val sys: Boolean = false,
     val pending: Boolean = false,
     val sticker: Sticker? = null,
+    /** reaction (an emoji, or "c:<id>" for a server emoji) to who reacted, in order */
+    val reacts: Map<String, List<String>> = emptyMap(),
+    val pinned: Boolean = false,
+    val poll: Poll? = null,
 ) {
     companion object {
         fun from(o: JSONObject): Msg {
@@ -67,7 +71,29 @@ data class Msg(
                 o.getString("id"), o.getString("from"), o.optString("text", ""), o.optLong("ts"),
                 img as? String, img != null && img != JSONObject.NULL, o.optLong("edited", 0), o.str("replyTo"), o.str("nonce"),
                 o.optBoolean("sys", false), false, o.optJSONObject("sticker")?.let { Sticker(it.getString("id"), it.optString("name")) },
+                reactsFrom(o.optJSONObject("reacts")), o.optJSONObject("pinned") != null, o.optJSONObject("poll")?.let { Poll.from(it) },
             )
+        }
+        fun reactsFrom(o: JSONObject?): Map<String, List<String>> {
+            if (o == null) return emptyMap()
+            val out = LinkedHashMap<String, List<String>>()
+            for (k in o.keys()) o.optJSONArray(k)?.strings()?.takeIf { it.isNotEmpty() }?.let { out[k] = it }
+            return out
+        }
+    }
+}
+
+/** A poll inside a message: answers, who picked what, and when voting ends. */
+data class Poll(val q: String, val opts: List<String>, val multi: Boolean, val ends: Long, val votes: Map<String, List<Int>>) {
+    val ended get() = System.currentTimeMillis() >= ends
+    fun count(i: Int) = votes.values.count { i in it }
+    val voters get() = votes.size
+    fun mine(me: String) = votes[me] ?: emptyList()
+    companion object {
+        fun from(o: JSONObject): Poll {
+            val v = LinkedHashMap<String, List<Int>>()
+            o.optJSONObject("votes")?.let { vs -> for (k in vs.keys()) { val a = vs.optJSONArray(k) ?: continue; v[k] = (0 until a.length()).map { a.optInt(it) } } }
+            return Poll(o.optString("q"), o.optJSONArray("opts")?.strings() ?: emptyList(), o.optBoolean("multi"), o.optLong("ends"), v)
         }
     }
 }

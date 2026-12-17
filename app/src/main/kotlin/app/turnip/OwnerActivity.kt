@@ -66,10 +66,18 @@ class OwnerActivity : BaseActivity() {
             }
             Motion.stagger(stats, 40)
             announceBox(d.optJSONObject("announce"))
+            updateBox(d.optJSONObject("update"))
         }
+
+        header("reports")
+        body.addView(vertical().apply { tag = "reports" }, lp())
+        loadReports(false)
 
         header("announcement")
         body.addView(vertical().apply { tag = "announce" }, lp())
+
+        header("new version notice")
+        body.addView(vertical().apply { tag = "update" }, lp())
 
         header("find people and servers")
         val search = field("username or server name")
@@ -106,6 +114,109 @@ class OwnerActivity : BaseActivity() {
                 confirm("send to everyone?", "\"${title.trim()}\" will pop up for every turnip account.", "send") {
                     Net.call("owner_announce", "title" to title.trim(), "text" to text.trim()) { d, e ->
                         if (e != null) toast(e) else { toast("announcement sent"); announceBox(d?.optJSONObject("announce")) }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- reports people sent ----
+    private fun loadReports(all: Boolean) {
+        val box = body.findViewWithTag<LinearLayout>("reports") ?: return
+        Net.call("owner_reports", "all" to all) { d, err ->
+            box.removeAllViews()
+            if (d == null) { box.addView(label(err ?: "couldn't load reports", 13f, Fonts.regular(this), Palette.TEXT_MUTED), lp()); return@call }
+            val list = d.getJSONArray("reports").objects()
+            State.openReports = d.optInt("open")
+            if (list.isEmpty()) box.addView(panel().apply { addView(label(if (all) "no reports yet." else "nothing to look at. reports people send show up here.", 13f, Fonts.regular(this@OwnerActivity), Palette.TEXT_DIM), lp()) }, lp())
+            for (r in list) box.addView(reportCard(r), lp().margins(b = dp(8)))
+            box.addView(label(if (all) "show only open reports" else "show handled reports too", 13f, Fonts.bold(this), Palette.TEXT_DIM).apply {
+                setPadding(dp(4), dp(4), dp(4), dp(4)); isClickable = true; setOnClickListener { loadReports(!all) }
+            }, lp(WRAP, WRAP))
+        }
+    }
+
+    private fun reportCard(r: JSONObject): View {
+        val p = panel()
+        val kind = r.optString("kind"); val snap = r.optJSONObject("snap") ?: JSONObject(); val t = r.optJSONObject("target") ?: JSONObject()
+        val head = horizontal()
+        head.addIcon(icon(R.drawable.ic_flag, if (r.optBoolean("done")) Palette.TEXT_MUTED else Palette.RED, 18, 22), 22, r = dp(8))
+        head.addView(label(Reports.label(r.optString("reason")), 14.5f, Fonts.bold(this)), lp(0, WRAP, 1f))
+        head.addView(label(Time.ago(r.optLong("ts")), 11.5f, Fonts.mono(this), Palette.TEXT_MUTED), lp(WRAP, WRAP))
+        p.addView(head, lp())
+        val what = when (kind) {
+            "msg" -> "message from @${snap.optString("from")}" + (snap.optString("server").takeIf { it.isNotEmpty() }?.let { " in $it" } ?: " in a DM")
+            "user" -> "account @${t.optString("u")} (${snap.optString("name")})"
+            else -> "server ${snap.optString("name")}, owned by @${snap.optString("owner")}, ${snap.optInt("count")} members"
+        }
+        p.addView(label(what, 12.5f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(4)))
+        val body = when (kind) {
+            "msg" -> listOfNotNull(snap.optString("text").takeIf { it.isNotEmpty() }, snap.optString("sticker").takeIf { it.isNotEmpty() && it != "null" }?.let { "sticker: $it" },
+                snap.optString("poll").takeIf { it.isNotEmpty() && it != "null" }?.let { "poll: $it" }, if (snap.optBoolean("img")) "(has a picture)" else null).joinToString("\n")
+            "user" -> snap.optString("bio")
+            else -> snap.optString("desc")
+        }
+        if (body.isNotEmpty()) p.addView(label(body, 14f, Fonts.regular(this)).apply { background = rounded(Palette.FIELD, dp(10).toFloat()); setPadding(dp(10), dp(8), dp(10), dp(8)) }, lp().margins(t = dp(8)))
+        r.optString("img").takeIf { it.isNotEmpty() }?.let { b64 ->
+            try { val bytes = android.util.Base64.decode(b64.substringAfter(","), 0); android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } catch (_: Exception) { null }
+        }?.let { bm -> p.addView(android.widget.ImageView(this).apply { setImageBitmap(bm); adjustViewBounds = true; maxHeight = dp(220) }, lp(WRAP, WRAP).margins(t = dp(8))) }
+        r.optString("note").takeIf { it.isNotEmpty() }?.let { p.addView(label("their note: $it", 12.5f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(6))) }
+        p.addView(label("sent by @${r.optString("by")}" + if (r.optBoolean("gone")) " · message already deleted" else "", 11.5f, Fonts.mono(this), Palette.TEXT_MUTED), lp().margins(t = dp(6)))
+        if (r.optBoolean("done")) {
+            p.addView(label("handled" + (r.optString("action").takeIf { it.isNotEmpty() }?.let { ": $it" } ?: ""), 12.5f, Fonts.bold(this), Palette.GREEN), lp().margins(t = dp(6)))
+            return p
+        }
+        val id = r.optString("id")
+        fun done(action: String) = Net.call("owner_report_done", "id" to id, "action" to action) { _, e -> if (e != null) toast(e) else { toast("report handled"); loadReports(false) } }
+        val acts = mutableListOf<Pair<String, () -> Unit>>()
+        if (kind == "msg" && !r.optBoolean("gone")) acts.add("delete the message" to {
+            confirm("delete this message?", "it's removed for everyone in that chat.", "delete", danger = true) {
+                Net.call("owner_delete_msg", "conv" to t.optString("conv"), "id" to t.optString("id")) { _, e -> if (e != null) toast(e) else done("message deleted") }
+            }
+        })
+        val who = if (kind == "msg") snap.optString("from") else if (kind == "user") t.optString("u") else snap.optString("owner")
+        if (who.isNotEmpty() && who != State.myName) acts.add("suspend @$who" to {
+            confirm("suspend @$who?", "they're signed out everywhere and can't sign in until you lift it.", "suspend", danger = true) {
+                Net.call("owner_suspend", "u" to who, "on" to true) { _, e -> if (e != null) toast(e) else done("suspended @$who") }
+            }
+        })
+        if (kind == "server") acts.add("take the server off explore" to {
+            Net.call("owner_unlist", "id" to t.optString("sid"), "on" to true) { _, e -> if (e != null) toast(e) else done("taken off explore") }
+        })
+        acts.add("nothing wrong, close it" to { done("no action") })
+        p.addView(secondaryButton("deal with it").apply {
+            setOnClickListener { dialog().setItems(acts.map { it.first }.toTypedArray()) { _, i -> acts[i].second() }.show() }
+        }, lp().margins(t = dp(10)))
+        return p
+    }
+
+    // ---- "a newer turnip is out" ----
+    private fun updateBox(cur: JSONObject?) {
+        val box = body.findViewWithTag<LinearLayout>("update") ?: return
+        box.removeAllViews()
+        val p = panel()
+        if (cur != null) {
+            p.addView(label("turnip ${cur.optString("version")}", 15f, Fonts.bold(this)), lp())
+            if (cur.optString("notes").isNotEmpty()) p.addView(label(cur.optString("notes"), 13f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(4)))
+            p.addView(label(cur.optString("url"), 11.5f, Fonts.mono(this), Palette.TEXT_MUTED), lp().margins(t = dp(6)))
+        } else p.addView(label("no notice showing. when you put out a new version, people on older ones get a card with a link to it.", 13f, Fonts.regular(this), Palette.TEXT_DIM), lp())
+        val btns = horizontal()
+        btns.addView(primaryButton(if (cur == null) "tell people" else "replace").apply { setOnClickListener { writeUpdate() } }, lp(0, WRAP, 1f).margins(r = dp(if (cur != null) 6 else 0)))
+        if (cur != null) btns.addView(secondaryButton("take down").apply {
+            setOnClickListener { Net.call("owner_update", "clear" to true) { _, e -> if (e != null) toast(e) else { toast("notice taken down"); updateBox(null) } } }
+        }, lp(0, WRAP, 1f).margins(l = dp(6)))
+        p.addView(btns, lp().margins(t = dp(12)))
+        box.addView(p, lp())
+    }
+
+    private fun writeUpdate() {
+        prompt("new version", "like 0.7.0", message = "people on an older turnip see a card once.", mono = true, ok = "next") { v ->
+            if (v.isBlank()) return@prompt
+            prompt("where to get it", "https:// link to the release page", mono = true, ok = "next") { url ->
+                if (!url.trim().startsWith("https://")) { toast("the link has to start with https://"); return@prompt }
+                prompt("what's new (short)", "a line or two", ok = "send") { notes ->
+                    Net.call("owner_update", "version" to v.trim().removePrefix("v"), "url" to url.trim(), "notes" to notes.trim()) { d, e ->
+                        if (e != null) toast(e) else { toast("notice sent"); updateBox(d?.optJSONObject("update")) }
                     }
                 }
             }

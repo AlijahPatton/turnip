@@ -37,6 +37,9 @@ object Voice {
     val speakingAt = ConcurrentHashMap<String, Long>()
 
     private val queues = ConcurrentHashMap<String, ConcurrentLinkedQueue<ShortArray>>()
+    /** how loud each person is for you, set from their tile */
+    val volumes = ConcurrentHashMap<String, Float>()
+    fun setVolume(ctx: Context, u: String, v: Float) { volumes[u] = v; Prefs.get(ctx).setVolume(u, v); Rtc.applyVolume(u, v) }
     private var recThread: Thread? = null
     private var playThread: Thread? = null
     @Volatile private var running = false
@@ -55,8 +58,9 @@ object Voice {
         Net.call("voice_join", "cid" to cid) { d, err ->
             if (d == null) { cb(err); return@call }
             channelId = cid; serverId = State.serverOfChannel(cid)?.id
-            muted = Prefs.get(ctx).startMuted; deafened = false
+            muted = Prefs.get(ctx).startMuted || Prefs.get(ctx).pushToTalk; deafened = false
             remoteMuted.clear(); remoteDeaf.clear()
+            State.serverOfChannel(cid)?.voice?.get(cid)?.forEach { volumes[it] = Prefs.get(ctx).volumeOf(it) }
             start(ctx)
             sendState()
             fire(); cb(null)
@@ -153,9 +157,13 @@ object Voice {
                 var got = 0
                 while (got < FRAME && running) { val r = rec.read(buf, got, FRAME - got); if (r <= 0) break; got += r }
                 if (got < FRAME) continue
+                val mic = level(buf)
+                if (!muted && mic > 600) speakingAt["me"] = System.currentTimeMillis()
+                val screen = ScreenAudio.active && Rtc.call == Rtc.Call.NONE
+                if (muted && screen) java.util.Arrays.fill(buf, 0)
+                if (screen) ScreenAudio.mix(buf, FRAME, RATE)
                 val lv = level(buf)
-                if (!muted && lv > 600) speakingAt["me"] = System.currentTimeMillis()
-                if (muted || lv < 120) { // skip silence to save data, sending what's waiting first
+                if ((muted && !screen) || lv < 120) { // skip silence to save data, sending what's waiting first
                     if (n > 0) { Net.sendAudio(out.copyOf(n * FRAME)); n = 0 }
                     continue
                 }
@@ -186,7 +194,11 @@ object Voice {
             while (running) {
                 java.util.Arrays.fill(mix, 0)
                 var any = false
-                for ((_, q) in queues) { val f = q.poll() ?: continue; any = true; for (i in 0 until FRAME) mix[i] += f[i].toInt() }
+                for ((u, q) in queues) {
+                    val f = q.poll() ?: continue; any = true
+                    val v = volumes[u] ?: 1f
+                    if (v == 1f) for (i in 0 until FRAME) mix[i] += f[i].toInt() else for (i in 0 until FRAME) mix[i] += (f[i] * v).toInt()
+                }
                 if (!any) { for (i in 0 until FRAME) out[i] = 0 } else for (i in 0 until FRAME) out[i] = mix[i].coerceIn(-32768, 32767).toShort()
                 track.write(out, 0, FRAME) // blocks for about 20 ms, which paces the loop
             }

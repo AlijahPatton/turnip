@@ -135,6 +135,41 @@ function stop(p) {
     await assert.rejects(b.call('ch_send', { cid: general.id, text: 'hello?' }), /timed out/);
     await a.call('member_timeout', { id: server.id, u: 'bob', minutes: 0 }); step('timeouts');
 
+    // reactions, pins, search, polls, reports
+    await sleep(3000);
+    const conv = 'ch:' + general.id;
+    const target = (await a.call('ch_history', { cid: general.id })).msgs.find(m => m.from === 'bob' && /testing/.test(m.text));
+    await a.call('msg_react', { conv, id: target.id, emoji: '👍' });
+    const re1 = await b.next(e => e.ev === 'msg_reacts' && e.id === target.id); assert.deepStrictEqual(re1.reacts, { '👍': ['alice'] });
+    await b.call('msg_react', { conv, id: target.id, emoji: '👍' }); await a.next(e => e.ev === 'msg_reacts' && e.reacts['👍'] && e.reacts['👍'].length === 2);
+    await a.call('msg_react', { conv, id: target.id, emoji: 'c:' + emo });
+    await a.call('msg_react', { conv, id: target.id, emoji: '1️⃣' });
+    await assert.rejects(a.call('msg_react', { conv, id: target.id, emoji: 'lol' }), /isn't an emoji/);
+    await assert.rejects(a.call('msg_react', { conv, id: target.id, emoji: 'c:madeupemoji1' }), /isn't from this server/);
+    await a.call('msg_react', { conv, id: target.id, emoji: '👍' });
+    await b.next(e => e.ev === 'msg_reacts' && e.reacts['👍'] && e.reacts['👍'].length === 1 && e.reacts['c:' + emo]); step('reactions, with server emojis too');
+    await b.call('msg_pin', { conv, id: target.id, on: true });
+    await a.next(e => e.ev === 'msg_pinned' && e.id === target.id && e.pinned);
+    assert.strictEqual((await a.call('pins', { conv })).msgs[0].id, target.id); step('pinned messages');
+    const found = await a.call('msg_search', { conv, q: 'TESTING' }); assert.strictEqual(found.msgs[0].id, target.id);
+    await assert.rejects(a.call('msg_search', { conv: 'dm:bob|carol', q: 'hi' }), /not yours/); step('search inside a conversation');
+    await assert.rejects(a.call('ch_send', { cid: general.id, poll: { q: 'pizza?', opts: ['yes'] } }), /2 answers/);
+    const { msg: pm } = await a.call('ch_send', { cid: general.id, poll: { q: 'best root?', opts: ['turnip', 'carrot', 'turnip'], hours: 2 } });
+    assert.deepStrictEqual(pm.poll.opts, ['turnip', 'carrot']);
+    await b.call('poll_vote', { conv, id: pm.id, opt: 0 });
+    const pv = await a.next(e => e.ev === 'msg_poll' && e.id === pm.id); assert.deepStrictEqual(pv.poll.votes, { bob: [0] });
+    await a.call('poll_end', { conv, id: pm.id });
+    await assert.rejects(b.call('poll_vote', { conv, id: pm.id, opt: 1 }), /ended/); step('polls');
+    await assert.rejects(b.call('report', { kind: 'msg', conv, id: target.id, reason: 'spam' }), /your own/);
+    await assert.rejects(a.call('report', { kind: 'msg', conv, id: target.id, reason: 'because' }), /reason/);
+    await a.call('report', { kind: 'msg', conv, id: target.id, reason: 'spam', note: 'just a test' });
+    assert((await a.call('report', { kind: 'msg', conv, id: target.id, reason: 'spam' })).already);
+    await a.call('report', { kind: 'user', u: 'bob', reason: 'harassment' });
+    await assert.rejects(a.call('owner_reports'), /owner/); step('reports, and only the owner can read them');
+    await sleep(3000);
+    await assert.rejects(a.call('owner_update', { version: '0.6.1', url: 'https://example.com' }), /owner/);
+    assert.strictEqual((await a.call('hello')).update, null); step('update notice is owner-only');
+
     // custom invite links
     await assert.rejects(b.call('invite_create', { id: server.id, code: 'cozy-club' }), /manage server/);
     const { invite } = await a.call('invite_create', { id: server.id, code: 'Cozy-Club', max: 1, hours: 24 });

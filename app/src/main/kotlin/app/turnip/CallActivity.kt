@@ -59,6 +59,17 @@ class CallActivity : BaseActivity() {
         super.onDestroy()
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Rtc.call == Rtc.Call.LIVE) CallTools.enterPip(this)
+    }
+
+    override fun onPictureInPictureModeChanged(inPip: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(inPip, newConfig)
+        controls.gone(inPip); localView?.gone(inPip || localTrack == null)
+        info.scaleX = if (inPip) 0.5f else 1f; info.scaleY = info.scaleX
+    }
+
     private fun showStatus() {
         status.text = when (Rtc.call) {
             Rtc.Call.OUTGOING -> if (Rtc.withVideo) "video calling..." else "calling..."
@@ -77,6 +88,7 @@ class CallActivity : BaseActivity() {
         }
         val u = Rtc.other?.let { State.user(it) }
         avatar.user = u; name.text = u?.name ?: ""
+        avatar.setOnLongClickListener { Rtc.other?.let { CallTools.volume(this, it) }; true }
         showStatus(); bind(); buttons()
     }
 
@@ -126,6 +138,7 @@ class CallActivity : BaseActivity() {
         if (Rtc.camOn) ctl(R.drawable.ic_cameraswitch, "flip camera", off) { Rtc.flipCamera() }
         ctl(if (Rtc.sharing) R.drawable.ic_stop_screen_share else R.drawable.ic_screen_share, if (Rtc.sharing) "stop sharing" else "share screen", if (Rtc.sharing) Palette.WHITE else off, if (Rtc.sharing) 0xFF000000.toInt() else Palette.WHITE) { share(this) }
         ctl(R.drawable.ic_volume_up, if (Rtc.speaker) "use earpiece" else "use speaker", if (Rtc.speaker) Palette.WHITE else off, if (Rtc.speaker) 0xFF000000.toInt() else Palette.WHITE) { Rtc.setSpeaker(!Rtc.speaker) }
+        if (android.os.Build.VERSION.SDK_INT >= 26 && prefs.pip) ctl(R.drawable.ic_picture_in_picture, "small window", off) { CallTools.enterPip(this) }
         ctl(R.drawable.ic_call_end, "hang up", Palette.RED) { Rtc.hangUp() }
     }
 

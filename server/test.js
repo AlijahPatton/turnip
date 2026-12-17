@@ -131,6 +131,16 @@ function stop(p) {
     await assert.rejects(b.call('ch_send', { cid: general.id, text: 'hello?' }), /timed out/);
     await a.call('member_timeout', { id: server.id, u: 'bob', minutes: 0 }); step('timeouts');
 
+    // custom invite links
+    await assert.rejects(b.call('invite_create', { id: server.id, code: 'cozy-club' }), /manage server/);
+    const { invite } = await a.call('invite_create', { id: server.id, code: 'Cozy-Club', max: 1, hours: 24 });
+    assert.strictEqual(invite.code, 'cozy-club');
+    await assert.rejects(a.call('invite_create', { id: server.id, code: 'cozy-club' }), /taken/);
+    const cc = client(); await cc.open(); await cc.call('signup', { username: 'carol', key: key() });
+    assert.strictEqual((await cc.call('server_join', { code: 'cozy-club' })).server.id, server.id);
+    const dd = client(); await dd.open(); await dd.call('signup', { username: 'dave', key: key() });
+    await assert.rejects(dd.call('server_join', { code: 'cozy-club' }), /doesn't work/); cc.ws.close(); dd.ws.close(); step('custom invites with a use limit');
+
     // public listing rules
     await a.call('server_update', { id: server.id, desc: 'a cozy place to hang out', rules: 'be nice', verification: 'low', icon: 'aWNvbg==' });
     await assert.rejects(a.call('server_update', { id: server.id, isPublic: true }), /5 members.*week old/); step('public needs 5 members and a week');

@@ -24,6 +24,8 @@ object State {
     val unread = HashMap<String, Int>()
     var openConv: String? = null
     var synced = false
+    /** turnip's latest announcement from the app owner, shown once */
+    var announce: JSONObject? = null
 
     class Conv { val msgs = ArrayList<Msg>(); var loaded = false; var more = false; var loading = false }
 
@@ -63,7 +65,17 @@ object State {
         // refresh anything already open so nothing is missed while offline
         for ((id, c) in convs) if (c.loaded) { c.loaded = false; c.msgs.clear() }
         synced = true
+        announce = d.optJSONObject("announce")
         fire("rel"); fire("dms"); fire("servers"); fire("sync")
+        Popup.current?.let { showAnnouncement(it) }
+    }
+
+    /** Shows the owner's announcement once, as a turnip card. */
+    fun showAnnouncement(a: BaseActivity) {
+        val an = announce ?: return
+        val id = an.optString("id"); if (id.isEmpty() || a.prefs.seenAnnounce == id || a !is HomeActivity) return
+        a.prefs.seenAnnounce = id
+        Popup.card(a, an.optString("title"), an.optString("text"), badge = R.drawable.ic_campaign)
     }
 
     fun addMsg(convId: String, m: Msg) {
@@ -131,6 +143,7 @@ object State {
                 servers[sid]?.let { s -> servers[sid] = s.copy(voice = s.voice + (cid to list)) }
                 fire("voice"); fire("servers")
             }
+            "announce" -> { announce = e.optJSONObject("announce"); Popup.current?.let { showAnnouncement(it) } }
             "voice_state" -> { Voice.remoteState(e.getString("u"), e.optBoolean("muted"), e.optBoolean("deaf")); fire("voice") }
         }
     }

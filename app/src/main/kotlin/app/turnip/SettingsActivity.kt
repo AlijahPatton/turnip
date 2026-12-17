@@ -37,7 +37,8 @@ class SettingsActivity : BaseActivity() {
         "notifications" to Triple(R.drawable.ic_notifications, "notifications", "what pings you and how"),
         "privacy" to Triple(R.drawable.ic_shield, "privacy & safety", "status, friend requests, messages, blocked"),
         "voice" to Triple(R.drawable.ic_headphones, "voice", "mic, speaker, noise and echo"),
-        "connection" to Triple(R.drawable.ic_dns, "connection", "server address and status"),
+        "advanced" to Triple(R.drawable.ic_code, "advanced", "developer mode, saved pictures"),
+        "connection" to Triple(R.drawable.ic_dns, "connection", "status and reconnect"),
         "about" to Triple(R.drawable.ic_info, "about", "version, licenses, terms"),
     )
     private fun titleOf(k: String) = sections.firstOrNull { it.first == k }?.second?.second ?: "settings"
@@ -53,6 +54,7 @@ class SettingsActivity : BaseActivity() {
             "privacy" -> privacy()
             "voice" -> voice()
             "connection" -> connection()
+            "advanced" -> advanced()
             "about" -> about()
         }
     }
@@ -114,8 +116,12 @@ class SettingsActivity : BaseActivity() {
     private fun account() {
         header("profile")
         val p = card()
-        p.item(R.drawable.ic_edit, "edit profile", "display name, bio, colour and picture") { startActivity(Intent(this, EditProfileActivity::class.java)) }
+        p.item(R.drawable.ic_brush, "customize my profile", "banner, colours, pattern, picture, pronouns and bio") { startActivity(Intent(this, EditProfileActivity::class.java)) }
         p.item(R.drawable.ic_person, "view my profile") { Sheets.profile(this, State.myName) }
+        if (State.me?.isOwner == true) {
+            header("turnip owner")
+            card().item(R.drawable.ic_crown, "owner tools", "stats, badges, suspensions, explore and announcements", color = Palette.YELLOW) { startActivity(Intent(this, OwnerActivity::class.java)) }
+        }
         header("security")
         val s = card()
         s.item(R.drawable.ic_help, "security question", if (State.hasQuestion) State.question ?: "set" else "not set · you can't get a new key without it") {
@@ -179,7 +185,15 @@ class SettingsActivity : BaseActivity() {
         t.toggle(R.drawable.ic_schedule, "24-hour time", "13:45 instead of 1:45 PM", "time24", false)
         t.toggle(R.drawable.ic_person, "show profile pictures", null, "show_avatars", true)
         t.toggle(R.drawable.ic_mood, "round profile pictures", "turn off for rounded squares", "round_avatars", true)
-        t.toggle(R.drawable.ic_visibility_off, "reduce motion", "stops the moving waves and sparkles", "reduce_motion", false)
+        t.toggle(R.drawable.ic_visibility_off, "reduce motion", "stops the moving waves, sparkles and screen animations", "reduce_motion", false) { recreate() }
+        header("motion")
+        val mo = card()
+        mo.choice(R.drawable.ic_celebration, "screen animations", "motion", "turnip", listOf("turnip" to "turnip (springy)", "quick" to "quick fades", "off" to "off")) { recreate() }
+        header("people and servers")
+        val ps = card()
+        ps.toggle(R.drawable.ic_image, "show banners", "profile and server banners", "show_banners", true)
+        ps.toggle(R.drawable.ic_label, "role colours on names", null, "role_colors", true)
+        ps.toggle(R.drawable.ic_crown, "show badges", "on profiles", "show_badges", true)
     }
 
     private fun chat() {
@@ -193,6 +207,12 @@ class SettingsActivity : BaseActivity() {
         r.toggle(R.drawable.ic_forum, "show when others are typing", null, "show_typing", true)
         r.toggle(R.drawable.ic_image, "show pictures in chat", "turn off to save data", "show_images", true)
         r.toggle(R.drawable.ic_edit, "show (edited) on changed messages", null, "show_edited", true)
+        header("emojis, stickers and links")
+        val e = card()
+        e.toggle(R.drawable.ic_mood, "server emojis", "show :name: as the server's picture", "custom_emojis", true)
+        e.toggle(R.drawable.ic_mood, "big emoji", "messages that are only emoji show larger", "big_emoji", true)
+        e.toggle(R.drawable.ic_sticker, "show stickers", null, "show_stickers", true)
+        e.toggle(R.drawable.ic_link, "tappable invite links", "turnip invite links in chat open a join popup", "invite_links", true)
     }
 
     private fun notifications() {
@@ -212,6 +232,19 @@ class SettingsActivity : BaseActivity() {
                 else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))
             try { startActivity(i) } catch (e: Exception) { toast("couldn't open settings") }
         }
+        header("turnip pop-ups")
+        val pu = card()
+        pu.toggle(R.drawable.ic_notifications, "pop-ups inside turnip", "a turnip banner for new messages while the app is open", "in_app_banners", true)
+        pu.choice(R.drawable.ic_arrow_up, "where pop-ups show", "popup_place", "top", listOf("top" to "top", "bottom" to "bottom"))
+        pu.choice(R.drawable.ic_schedule, "how long they stay", "popup_time", "normal", listOf("normal" to "normal", "long" to "longer"))
+        pu.toggle(R.drawable.ic_vibration, "tap when one shows", "a small buzz", "popup_haptic", true)
+        pu.item(R.drawable.ic_celebration, "try a pop-up") { Popup.message("turnip", "this is how new messages show up while turnip is open.", State.me) {} }
+        header("quiet hours")
+        val q = card()
+        q.toggle(R.drawable.ic_notifications_off, "quiet hours", "no sounds or phone notifications between these hours", "quiet_hours", false) { render() }
+        val hours = (0..23).map { it.toString() to hourWord(it) }
+        q.choice(R.drawable.ic_dark_mode, "from", "quiet_from", "22", hours)
+        q.choice(R.drawable.ic_schedule, "until", "quiet_to", "7", hours)
         body.addView(label("notifications arrive while turnip is open or running in the background. set your status to do not disturb to mute them.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(10)))
     }
 
@@ -267,18 +300,31 @@ class SettingsActivity : BaseActivity() {
         header("server")
         val c = card()
         val state = when (Net.state) { Net.St.READY -> "connected"; Net.St.OFFLINE -> Net.lastError ?: "offline"; else -> "connecting..." }
-        c.item(R.drawable.ic_dns, "server address", prefs.serverUrl.ifBlank { "not set" }) {
-            prompt("server address", "turnip-server.onrender.com", prefs.serverUrl, message = "changing this signs you out, because accounts live on each server.", ok = "connect") { addr ->
-                if (addr.isBlank() || addr.trim() == prefs.serverUrl) return@prompt
-                toast("checking...")
-                Net.probe(addr) { ok, msg ->
-                    if (!ok) { toast(msg); return@probe }
-                    Voice.leave(); prefs.serverUrl = addr.trim(); prefs.token = null; State.clear(); Net.disconnect(); goWelcome()
-                }
-            }
-        }
         c.item(R.drawable.ic_bolt, "status", state)
+        c.item(R.drawable.ic_lock, "server address", "hidden. turnip only connects to its own server, and the server checks every request.")
         c.item(R.drawable.ic_refresh, "reconnect now") { Net.reconnectNow(this); toast("reconnecting..."); body.postDelayed({ render() }, 1500) }
+    }
+
+    private fun hourWord(h: Int): String = if (prefs.time24) String.format("%02d:00", h) else when (h) { 0 -> "12 AM"; 12 -> "12 PM"; in 1..11 -> "$h AM"; else -> "${h - 12} PM" }
+
+    private fun advanced() {
+        header("developer")
+        val d = card()
+        d.toggle(R.drawable.ic_code, "developer mode", "adds copy id and copy username to menus", "dev_mode", false)
+        header("storage")
+        val s = card()
+        val kb = Assets.size(this) / 1024
+        s.item(R.drawable.ic_image, "clear saved emojis, stickers and banners", if (kb > 0) "$kb KB on this phone" else "nothing saved") {
+            val freed = Assets.clear(this) / 1024; toast("cleared $freed KB", Popup.Kind.OK); render()
+        }
+        header("security")
+        val sec = card()
+        sec.item(R.drawable.ic_lock, "how turnip keeps you safe", "tap to read") {
+            dialog().setTitle("how turnip keeps you safe").setMessage(
+                "the server checks every request: you have to be signed in, actions are limited per minute, and every change is checked against your roles.\n\n" +
+                "turnip never asks for your email, phone number or real name. your key is the only way into your account, so keep it somewhere safe."
+            ).setPositiveButton("ok", null).show()
+        }
     }
 
     private fun about() {

@@ -41,7 +41,6 @@ class WelcomeActivity : BaseActivity() {
         val root = FrameLayout(this).apply { setBackgroundColor(Palette.BLACK) }
         root.addView(WaveView(this), flp(MATCH, dp(360), Gravity.CENTER))
         root.addView(TurnipMark(this), flp(dp(26), dp(30), Gravity.TOP or Gravity.START).apply { setMargins(dp(20), dp(18), 0, 0) })
-        root.addView(iconButton(R.drawable.ic_dns, "server address") { askServer(null) }, flp(dp(44), dp(44), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(10), dp(10), 0) })
 
         val column = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(28), 0, dp(28), 0) }
         column.addView(LogoView(this, sizeSp = 46f), lp(WRAP, WRAP))
@@ -66,25 +65,7 @@ class WelcomeActivity : BaseActivity() {
         logIn.setOnClickListener { withServer { startActivity(Intent(this, LoginActivity::class.java)) } }
     }
 
-    private fun withServer(next: () -> Unit) {
-        if (prefs.serverUrl.isBlank()) askServer(next) else { Net.connect(this); next() }
-    }
-
-    /** Asks for the turnip server's address and checks it answers before saving it. */
-    private fun askServer(next: (() -> Unit)?) {
-        prompt("server address", "turnip-server.onrender.com", prefs.serverUrl,
-            message = "turnip needs a server so phones can talk to each other. type the address of the turnip server you use.", ok = "connect") { typed ->
-            val addr = typed.trim()
-            if (addr.isEmpty()) return@prompt
-            toast("checking...")
-            Net.probe(addr) { ok, msg ->
-                if (ok) {
-                    prefs.serverUrl = addr; Net.reconnectNow(this); toast("connected")
-                    next?.invoke()
-                } else toast(msg)
-            }
-        }
-    }
+    private fun withServer(next: () -> Unit) { Net.connect(this); next() }
 }
 
 /** Page 2 of the design: username only, plus the terms checkbox. */

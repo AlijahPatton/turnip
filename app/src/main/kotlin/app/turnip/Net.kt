@@ -42,11 +42,11 @@ object Net {
 
     fun init(ctx: Context) { if (app == null) app = ctx.applicationContext }
 
-    fun url(ctx: Context): String {
-        var u = Prefs.get(ctx).serverUrl.trim().trimEnd('/')
+    private fun url(): String {
+        var u = Prefs.SERVER.trim().trimEnd('/')
         if (u.isEmpty()) return ""
-        if (!u.contains("://")) u = "https://$u"
-        u = u.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
+        u = u.replaceFirst("https://", "wss://")
+        if (!u.startsWith("wss://")) return "" // only ever an encrypted connection
         return if (u.endsWith("/ws")) u else "$u/ws"
     }
 
@@ -56,10 +56,10 @@ object Net {
     fun connect(ctx: Context) {
         init(ctx); wanted = true
         if (state != St.OFFLINE) return
-        val u = url(ctx); if (u.isEmpty()) return
+        val u = url(); if (u.isEmpty()) { lastError = "this copy of turnip can't connect"; return }
         val g = ++gen
         setState(St.CONNECTING)
-        val req = try { Request.Builder().url(u).build() } catch (e: Exception) { lastError = "that server address doesn't look right"; setState(St.OFFLINE); failAll(lastError!!); return }
+        val req = try { Request.Builder().url(u).build() } catch (e: Exception) { lastError = "this copy of turnip can't connect"; setState(St.OFFLINE); failAll(lastError!!); return }
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) = main.post { if (g == gen) opened() }.let { }
             override fun onMessage(webSocket: WebSocket, text: String) = main.post { if (g == gen) message(text) }.let { }
@@ -72,8 +72,17 @@ object Net {
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = main.post { if (g == gen) closed(code, reason) }.let { }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = main.post { if (g == gen) closed(-1, t.message ?: "can't reach the server") }.let { }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = main.post { if (g == gen) closed(-1, plainError(t)) }.let { }
         })
+    }
+
+    /** Turns a network failure into plain words. The real message can name the server, so it's never shown. */
+    private fun plainError(t: Throwable): String = when (t) {
+        is java.net.UnknownHostException -> "no internet connection"
+        is java.net.SocketTimeoutException -> "turnip is taking too long to answer"
+        is javax.net.ssl.SSLException -> "couldn't make a secure connection"
+        is java.net.ConnectException -> "can't reach turnip right now"
+        else -> "can't reach turnip right now"
     }
 
     fun reconnectNow(ctx: Context) { disconnect(); connect(ctx) }
@@ -143,7 +152,7 @@ object Net {
         }
         if (o.has("ev")) {
             val ctx = app ?: return
-            if (o.getString("ev") == "slow_down") { android.widget.Toast.makeText(ctx, "slow down a little", android.widget.Toast.LENGTH_SHORT).show(); return }
+            if (o.getString("ev") == "slow_down") { Popup.say("slow down a little", Popup.Kind.WARN); return }
             State.onEvent(o, ctx)
         }
     }
@@ -163,7 +172,7 @@ object Net {
             queue.add(c)
             if (state == St.OFFLINE) {
                 val ctx = app
-                if (ctx == null || url(ctx).isEmpty()) { queue.remove(c); cb?.invoke(null, "add a server address first"); return }
+                if (ctx == null || url().isEmpty()) { queue.remove(c); cb?.invoke(null, "this copy of turnip can't connect"); return }
                 connect(ctx)
             }
             return
@@ -176,24 +185,4 @@ object Net {
     }
 
     fun sendAudio(bytes: ByteArray) { if (state == St.READY) ws?.send(bytes.toByteString()) }
-
-    /** Opens a short-lived socket to see if an address is a turnip server. */
-    fun probe(address: String, cb: (Boolean, String) -> Unit) {
-        var u = address.trim().trimEnd('/')
-        if (u.isEmpty()) { cb(false, "type an address"); return }
-        if (!u.contains("://")) u = "https://$u"
-        u = u.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
-        if (!u.endsWith("/ws")) u = "$u/ws"
-        val req = try { Request.Builder().url(u).build() } catch (e: Exception) { cb(false, "that address doesn't look right"); return }
-        var done = false
-        fun finish(ok: Boolean, msg: String) = main.post { if (!done) { done = true; cb(ok, msg) } }
-        client.newWebSocket(req, object : WebSocketListener() {
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                val ok = try { JSONObject(text).optString("ev") == "hello" } catch (e: Exception) { false }
-                finish(ok, if (ok) "connected" else "that isn't a turnip server"); webSocket.close(1000, null)
-            }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { finish(false, "can't reach that address") }
-        })
-        main.postDelayed({ finish(false, "that address took too long to answer") }, 12_000)
-    }
 }

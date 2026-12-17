@@ -48,11 +48,12 @@ jobs:
         run: |
           sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          echo "::add-mask::$sub"
           url="https://turnip-server.$sub.workers.dev"
           for i in $(seq 1 12); do
-            if curl -fsS "$url/health"; then
-              node server/smoke.js "$url" && { echo "::notice::turnip server is online at $url"; exit 0; }
+            if curl -fsS "$url/health" >/dev/null; then
+              node server/smoke.js "$url" && { echo "::notice::turnip server is online"; exit 0; }
             fi
             sleep 5
           done
-          echo "::error::Deployed, but $url/health didn't answer."; exit 1
+          echo "::error::Deployed, but the server didn't answer."; exit 1

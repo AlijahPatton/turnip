@@ -16,11 +16,16 @@ android {
         applicationId = "app.turnip"
         minSdk = 23
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
         // The GitHub build sets TURNIP_SERVER to the Cloudflare address so the app connects on its own.
+        // It's stored scrambled so it doesn't show up as plain text in the APK. That only stops a quick
+        // look: anything inside an app can be dug out, so the server itself checks every request.
         val server = (System.getenv("TURNIP_SERVER") ?: "").filter { it.isLetterOrDigit() || it in ":/.-_" }
-        buildConfigField("String", "DEFAULT_SERVER", "\"$server\"")
+        val mix = "turnip/sprout"
+        val blob = server.toByteArray().mapIndexed { i, b -> ((b.toInt() xor mix[i % mix.length].code xor (i * 37)) and 0xFF) }
+            .joinToString("") { "%02x".format(it) }
+        buildConfigField("String", "SERVER_BLOB", "\"$blob\"")
     }
 
     // A shared debug key (not a secret) so every build of turnip can install over the last one.

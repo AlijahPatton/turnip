@@ -23,6 +23,7 @@ import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -136,6 +137,8 @@ class ChatActivity : BaseActivity() {
         State.fire("dms"); State.fire("servers")
     }
 
+    private fun server(): Server? = cid?.let { State.serverOfChannel(it) }
+
     private fun channel(): Channel? = cid?.let { id -> State.serverOfChannel(id)?.channels?.firstOrNull { it.id == id } }
 
     private fun header() {
@@ -154,7 +157,7 @@ class ChatActivity : BaseActivity() {
     private fun titleTapped() {
         if (dmWith != null) Sheets.profile(this, dmWith!!)
         else { val s = State.serverOfChannel(cid!!) ?: return; val ch = channel() ?: return
-            if (s.owner == State.myName) ServerSettingsActivity.channelMenu(this, s, ch) else if (ch.topic.isNotBlank()) dialog().setTitle("#${ch.name}").setMessage(ch.topic).setPositiveButton("ok", null).show() }
+            if (s.can("manage_channels") || s.owner == State.myName) ServerSettingsActivity.channelMenu(this, s, ch) else if (ch.topic.isNotBlank()) dialog().setTitle("#${ch.name}").setMessage(ch.topic).setPositiveButton("ok", null).show() else ServerSettingsActivity.channelMenu(this, s, ch) }
     }
 
     private fun loadHistory(before: String?) {
@@ -201,22 +204,24 @@ class ChatActivity : BaseActivity() {
 
     private fun clearCompose() { replyTo = null; editing = null; replyBar.gone(); if (input.tag == "edit") { input.setText(""); input.tag = null } }
 
-    private fun send(img: String? = null) {
-        val text = input.text.toString().trim()
-        if (text.isEmpty() && img == null) return
+    private fun send(img: String? = null, sticker: Sticker? = null) {
+        val text = if (sticker != null) "" else input.text.toString().trim()
+        if (text.isEmpty() && img == null && sticker == null) return
         editing?.let { m ->
             Net.call("msg_edit", "conv" to convId, "id" to m.id, "text" to text) { _, err -> if (err != null) toast(err) }
             input.setText(""); clearCompose(); return
         }
         val nonce = Keys.nonce()
-        val local = Msg("local-$nonce", State.myName, text, System.currentTimeMillis(), img, img != null, 0, replyTo?.id, nonce, pending = true)
+        val local = Msg("local-$nonce", State.myName, text, System.currentTimeMillis(), img, img != null, 0, replyTo?.id, nonce, pending = true, sticker = sticker)
         State.conv(convId).let { if (it.loaded) it.msgs.add(local) }
         reload(stick = true)
         val p = JSONObject().put("text", text).put("nonce", nonce)
         if (img != null) p.put("img", img)
+        if (sticker != null) p.put("sticker", sticker.id)
         replyTo?.let { p.put("replyTo", it.id) }
         if (dmWith != null) p.put("to", dmWith) else p.put("cid", cid)
-        input.setText(""); clearCompose()
+        if (sticker == null) input.setText("")
+        clearCompose()
         Net.call(if (dmWith != null) "dm_send" else "ch_send", p) { d, err ->
             val msgs = State.conv(convId).msgs
             if (d == null) { msgs.remove(local); reload(false); toast(err ?: "couldn't send that"); if (text.isNotEmpty() && input.text.isEmpty()) input.setText(text); return@call }
@@ -243,16 +248,48 @@ class ChatActivity : BaseActivity() {
         }
     }
 
-    // ---- emoji ----
+    // ---- emoji and stickers ----
     private fun emoji() {
         val list = "😀 😂 🥲 😊 😍 😎 🤔 😴 😭 😡 🥺 😳 🤯 🥳 😇 🤡 👍 👎 👏 🙏 💪 👀 🫡 🤝 ❤️ 💜 💚 💛 🔥 ✨ ⭐ 🎉 🎮 🎧 🍕 🍔 🥔 🌱 🐸 🐱 🐶 💀 👻 🤖 ✅ ❌ ❓ 💯".split(" ")
-        val grid = GridLayout(this).apply { columnCount = 8; setPadding(dp(10), dp(10), dp(10), dp(10)) }
-        val d = dialog().setTitle("emoji").setView(grid).setNegativeButton("close", null).create()
-        for (e in list) grid.addView(label(e, 24f).apply {
-            gravity = Gravity.CENTER; setPadding(dp(6), dp(6), dp(6), dp(6)); isClickable = true
-            setOnClickListener { input.text.insert(input.selectionStart.coerceAtLeast(0), e); d.dismiss() }
-        })
-        d.show()
+        val s = server()
+        val customs = Rich.emojisFor(s)
+        val stickers = (if (s != null) listOf(s) else State.servers.values.toList()).flatMap { it.stickers }.distinctBy { it.id }
+        val canSticker = s == null || s.can("use_stickers")
+        val box = vertical().apply { setPadding(dp(10), dp(4), dp(10), dp(10)) }
+        val tabs = horizontal().apply { setPadding(dp(4), 0, dp(4), dp(8)) }
+        val page = FrameLayout(this)
+        box.addView(tabs, lp()); box.addView(ScrollView(this).apply { addView(page) }, lp(MATCH, dp(260)))
+        val d = Sheets.sheet(this, box)
+        fun insert(t: String) { val at = input.selectionStart.coerceAtLeast(0); input.text.insert(at, t); d.dismiss(); showKeyboard(input) }
+        fun grid(cols: Int) = GridLayout(this).apply { columnCount = cols }
+        val pages = linkedMapOf<String, () -> View>()
+        pages["emoji"] = { grid(8).also { g -> for (e in list) g.addView(label(e, 24f).apply {
+            gravity = Gravity.CENTER; setPadding(dp(6), dp(6), dp(6), dp(6)); isClickable = true; background = pressable(rounded(0, dp(10).toFloat())); setOnClickListener { insert(e) } }) } }
+        if (customs.isNotEmpty() && prefs.customEmojis) pages[if (s != null) "server" else "my servers"] = { grid(6).also { g ->
+            for ((name, id) in customs) g.addView(ImageView(this).apply {
+                setPadding(dp(8), dp(8), dp(8), dp(8)); contentDescription = ":$name:"; isClickable = true; background = pressable(rounded(0, dp(10).toFloat()))
+                Assets.get(this@ChatActivity, id) { b -> if (b != null) setImageBitmap(b) }
+                setOnClickListener { insert(":$name: ") }
+                setOnLongClickListener { toast(":$name:"); true }
+            }, GridLayout.LayoutParams().apply { width = dp(48); height = dp(48) })
+        } }
+        if (stickers.isNotEmpty() && prefs.showStickers) pages["stickers"] = { if (!canSticker) label("you can't use stickers in this server.", 13f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setPadding(dp(8), dp(16), dp(8), dp(8)) } else grid(3).also { g ->
+            for (st in stickers) g.addView(ImageView(this).apply {
+                setPadding(dp(6), dp(6), dp(6), dp(6)); contentDescription = st.name; isClickable = true; background = pressable(rounded(0, dp(12).toFloat()))
+                Assets.get(this@ChatActivity, st.id) { b -> if (b != null) setImageBitmap(b) }
+                setOnClickListener { d.dismiss(); send(sticker = Sticker(st.id, st.name)) }
+            }, GridLayout.LayoutParams().apply { width = dp(96); height = dp(96) })
+        } }
+        fun show(k: String) {
+            page.removeAllViews(); page.addView(pages[k]!!(), flp(MATCH, WRAP))
+            for (i in 0 until tabs.childCount) { val t = tabs.getChildAt(i) as TextView; val on = t.tag == k
+                t.background = rounded(if (on) Palette.ACCENT else Palette.PANEL, dp(16).toFloat()); t.setTextColor(if (on) Palette.ON_ACCENT else Palette.TEXT_DIM) }
+            Motion.pop(page)
+        }
+        for (k in pages.keys) tabs.addView(label(k, 13f, Fonts.bold(this)).apply {
+            tag = k; setPadding(dp(14), dp(7), dp(14), dp(7)); isClickable = true; setOnClickListener { show(k) }
+        }, lp(WRAP, WRAP).margins(r = dp(6)))
+        show(pages.keys.first())
     }
 
     private fun search() {
@@ -267,15 +304,15 @@ class ChatActivity : BaseActivity() {
     private fun menu(m: Msg) {
         if (m.pending || m.sys) return
         val mine = m.from == State.myName
-        val owner = cid != null && State.serverOfChannel(cid!!)?.owner == State.myName
+        val owner = (cid != null && State.serverOfChannel(cid!!)?.can("manage_messages") == true) || State.me?.isOwner == true
         val items = mutableListOf("reply", "copy text", "view profile")
         if (mine && m.text.isNotEmpty()) items.add("edit")
         if (mine || owner) items.add("delete")
         dialog().setItems(items.toTypedArray()) { _, i ->
             when (items[i]) {
-                "reply" -> { replyTo = m; editing = null; replyText.text = "replying to ${State.user(m.from).name}: ${m.text.ifBlank { "a picture" }}"; replyBar.gone(false); showKeyboard(input) }
+                "reply" -> { replyTo = m; editing = null; replyText.text = "replying to ${State.user(m.from).name}: ${m.text.ifBlank { if (m.sticker != null) "a sticker" else "a picture" }}"; replyBar.gone(false); showKeyboard(input) }
                 "copy text" -> { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("message", m.text)); toast("copied") }
-                "view profile" -> Sheets.profile(this, m.from)
+                "view profile" -> Sheets.profile(this, m.from, server())
                 "edit" -> { editing = m; replyTo = null; input.tag = "edit"; input.setText(m.text); input.setSelection(m.text.length); replyText.text = "editing your message"; replyBar.gone(false); showKeyboard(input) }
                 "delete" -> {
                     val go = { Net.call("msg_delete", "conv" to convId, "id" to m.id) { _, err -> if (err != null) toast(err) } }
@@ -337,25 +374,40 @@ class ChatActivity : BaseActivity() {
         val avSize = if (compact) 30 else 40
         if (prefs.showAvatars) {
             if (grouped) row.addView(View(this), lp(dp(avSize), 1))
-            else row.addView(AvatarView(this).apply { user = u; isClickable = true; setOnClickListener { Sheets.profile(this@ChatActivity, u.u) } }, lp(dp(avSize), dp(avSize)))
+            else row.addView(AvatarView(this).apply { user = u; isClickable = true; setOnClickListener { Sheets.profile(this@ChatActivity, u.u, server()) } }, lp(dp(avSize), dp(avSize)))
         }
         val col = vertical()
         if (m.replyTo != null) {
             val orig = State.conv(convId).msgs.firstOrNull { it.id == m.replyTo }
-            col.addView(label("↪ " + (orig?.let { "${State.user(it.from).name}: ${it.text.ifBlank { "a picture" }}" } ?: "a message that isn't loaded"), 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(b = dp(2)))
+            col.addView(label("↪ " + (orig?.let { "${State.user(it.from).name}: ${it.text.ifBlank { if (it.sticker != null) "a sticker" else "a picture" }}" } ?: "a message that isn't loaded"), 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(b = dp(2)))
         }
         if (!grouped) {
             val head = horizontal()
-            val nameColor = if (Palette.colorMode) parseColor(u.color, Palette.WHITE) else Palette.WHITE
-            head.addView(label(u.name, 15f, Fonts.bold(this), nameColor).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END; isClickable = true; setOnClickListener { Sheets.profile(this@ChatActivity, u.u) } }, lp(WRAP, WRAP))
+            val sv = server()
+            val roleCol = if (prefs.roleColors) sv?.roleColor(u.u) else null
+            val nameColor = roleCol?.let { parseColor(it, Palette.WHITE) } ?: if (Palette.colorMode) parseColor(u.color, Palette.WHITE) else Palette.WHITE
+            head.addView(label(u.name, 15f, Fonts.bold(this), nameColor).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END; isClickable = true; setOnClickListener { Sheets.profile(this@ChatActivity, u.u, sv) } }, lp(WRAP, WRAP))
+            if (u.isOwner) head.addIcon(icon(R.drawable.ic_crown, Palette.TURNIP_PURPLE, 14, 18).apply { contentDescription = "turnip owner" }, 18, l = dp(4))
+            else if (sv != null && sv.owner == u.u) head.addIcon(icon(R.drawable.ic_crown, Palette.YELLOW, 14, 18).apply { contentDescription = "server owner" }, 18, l = dp(4))
             if (u.bot) head.addView(label("BOT", 9.5f, Fonts.monoBold(this), Palette.ON_ACCENT).apply { setPadding(dp(4), dp(1), dp(4), dp(1)); background = rounded(Palette.ACCENT, dp(3).toFloat()) }, lp(WRAP, WRAP).margins(l = dp(6)))
             head.addView(label(if (m.pending) "sending..." else Time.clock(m.ts, prefs.time24), 11f, Fonts.regular(this), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(l = dp(8)))
             col.addView(head, lp().margins(b = dp(2)))
         }
         if (m.text.isNotEmpty()) {
-            val t = label("", 15f, Fonts.regular(this)).apply { setLineSpacing(0f, 1.15f); setTextIsSelectable(false) }
-            Rich.apply(t, m.text + if (m.edited > 0 && prefs.showEdited) " (edited)" else "")
+            val sv = server()
+            val big = prefs.bigEmoji && Rich.onlyEmoji(m.text, if (prefs.customEmojis) Rich.emojisFor(sv) else emptyMap())
+            val t = label("", if (big) 30f else 15f, Fonts.regular(this)).apply { setLineSpacing(0f, 1.15f); setTextIsSelectable(false) }
+            Rich.apply(t, m.text + if (m.edited > 0 && prefs.showEdited) " (edited)" else "", sv, big)
+            t.setOnLongClickListener { menu(m); true }
             col.addView(t, lp())
+        }
+        m.sticker?.let { st ->
+            if (!prefs.showStickers) col.addView(label("sticker: ${st.name}", 12.5f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
+            else {
+                val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_START; contentDescription = "sticker ${st.name}"; setOnLongClickListener { menu(m); true } }
+                Assets.get(this, st.id) { b -> if (b != null) { iv.setImageBitmap(b); Motion.pop(iv) } else iv.setImageDrawable(null) }
+                col.addView(iv, lp(dp(150), dp(150)).margins(t = dp(4)))
+            }
         }
         if (m.hasImg) {
             if (!prefs.showImages) col.addView(label("picture hidden · turn on pictures in settings", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
@@ -385,7 +437,8 @@ class ChatActivity : BaseActivity() {
 
 /** Shrinks pictures before sending, and shows them full screen. */
 object Images {
-    fun encode(ctx: Context, uri: Uri, maxSide: Int, maxChars: Int): String? = try {
+    /** A picture as base64, shrunk until it fits. [png] keeps see-through parts, for emojis and stickers. */
+    fun encode(ctx: Context, uri: Uri, maxSide: Int, maxChars: Int, png: Boolean = false): String? = try {
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
         var sample = 1
@@ -396,10 +449,10 @@ object Images {
             while (true) {
                 val sc = minOf(1f, side.toFloat() / maxOf(bmp.width, bmp.height))
                 val s = if (sc < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * sc).toInt().coerceAtLeast(1), (bmp.height * sc).toInt().coerceAtLeast(1), true) else bmp
-                val bo = ByteArrayOutputStream(); s.compress(Bitmap.CompressFormat.JPEG, q, bo)
+                val bo = ByteArrayOutputStream(); s.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, q, bo)
                 out = Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP)
-                if (out.length <= maxChars || side < 160) break
-                if (q > 60) q -= 10 else side = (side * 0.75f).toInt()
+                if (out.length <= maxChars || side < (if (png) 48 else 160)) break
+                if (q > 60 && !png) q -= 10 else side = (side * 0.75f).toInt()
             }
             if (out.length <= maxChars) out else null
         }

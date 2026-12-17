@@ -41,7 +41,22 @@ abstract class BaseActivity : Activity() {
     override fun onResume() {
         super.onResume()
         Net.onSignedOut = signedOut
+        Popup.attach(this)
         if (lookKey() != look) { Palette.apply(this); recreate() }
+        State.showAnnouncement(this)
+    }
+
+    override fun onPause() { super.onPause(); Popup.detach(this) }
+
+    // turnip's own screen changes (the theme has the full ones; settings can make them quick or turn them off)
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        super.startActivityForResult(intent, requestCode, options)
+        Motion.openAnim(this)?.let { (i, o) -> @Suppress("DEPRECATION") overridePendingTransition(i, o) }
+    }
+
+    override fun finish() {
+        super.finish()
+        Motion.closeAnim(this)?.let { (i, o) -> @Suppress("DEPRECATION") overridePendingTransition(i, o) }
     }
 
     fun goWelcome() {
@@ -54,9 +69,12 @@ abstract class BaseActivity : Activity() {
         finish()
     }
 
-    fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    /** A short turnip pop-up. Kept the old name so every screen uses turnip's pop-ups instead of Android's. */
+    fun toast(msg: String, kind: Popup.Kind = Popup.guess(msg)) {
+        if (Popup.current === this) Popup.say(msg, kind) else Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+    }
 
-    fun dialog(): AlertDialog.Builder = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+    fun dialog(): AlertDialog.Builder = TurnipDialog(this)
 
     fun hideKeyboard(v: View) {
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
@@ -69,8 +87,9 @@ abstract class BaseActivity : Activity() {
 
     /** Asks a yes/no question. */
     fun confirm(title: String, message: String, yes: String, danger: Boolean = false, onYes: () -> Unit) {
-        val d = dialog().setTitle(title).setMessage(message).setPositiveButton(yes) { _, _ -> onYes() }.setNegativeButton("cancel", null).show()
-        if (danger) d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(Palette.RED)
+        val d = dialog().setTitle(title).setMessage(message).setPositiveButton(yes) { _, _ -> onYes() }.setNegativeButton("cancel", null).create()
+        if (danger) d.setOnShowListener { d.getButton(AlertDialog.BUTTON_POSITIVE)?.apply { setTextColor(Palette.RED); typeface = Fonts.bold(this@BaseActivity); isAllCaps = false }; d.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply { isAllCaps = false; setTextColor(Palette.TEXT_DIM) } }
+        d.show()
     }
 
     /** Asks for one line of text. */

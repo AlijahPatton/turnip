@@ -160,6 +160,7 @@ function serverPub(s, viewer) {
     owner: s.owner, isPublic: !!s.isPublic && !s.unlisted, nsfw: !!s.nsfw, verification: s.verification || 'none',
     rules: s.rules || '', welcome: s.welcome || null, filter: mod ? (s.filter || []) : undefined,
     invite: perms.includes('create_invite') ? s.invite : undefined,
+    invites: perms.includes('create_invite') ? liveInvites(s).filter(i => perms.includes('manage_server') || i.by === viewer) : undefined,
     channels: s.channels, roles: s.roles || [], everyone: s.everyone || DEFAULT_PERMS,
     members: s.members.map(m => ({ u: m, status: shownStatus(m), roles: rolesOf(s, m), timeout: timedOut(s, m) })),
     emojis: (s.emojis || []).map(e => ({ id: e.id, name: e.name })), stickers: (s.stickers || []).map(e => ({ id: e.id, name: e.name })),
@@ -524,7 +525,10 @@ H.typing = authed((c, p, u) => {
 });
 
 // servers
-function newInvite() { let k; do k = rid(5).replace(/[-_]/g, 'x').toLowerCase(); while ([...servers.values()].some(s => s.invite === k)); return k; }
+const INVITE_RE = /^[a-z0-9-]{3,24}$/;
+function inviteTaken(k) { return [...servers.values()].some(s => s.invite === k || (s.invites || []).some(i => i.code === k)); }
+function newInvite() { let k; do k = rid(5).replace(/[-_]/g, 'x').toLowerCase(); while (inviteTaken(k)); return k; }
+function liveInvites(s) { const t = now(); s.invites = (s.invites || []).filter(i => (!i.expires || i.expires > t) && (!i.max || i.uses < i.max)); return s.invites; }
 function need(c, sid, perm) {
   const s = servers.get(str(sid, 20)); if (!s || !s.members.includes(c.user)) fail('that server is gone');
   if (perm && !can(s, c.user, perm)) fail('you don\'t have permission to do that');
@@ -545,7 +549,7 @@ H.server_create = authed((c, p, u) => {
   const theme = pick(THEMES);
   const s = { id: rid(), name, desc: '', color: theme[0], icon: null, owner: u.u, theme: [...theme], pattern: pick(PATTERNS.slice(0, 6)),
     members: [u.u], invite: newInvite(), isPublic: false, created: now(), verification: 'none', nsfw: false, rules: '',
-    roles: [], everyone: [...DEFAULT_PERMS], memberRoles: {}, emojis: [], stickers: [], audit: [], banned: [], timeouts: {},
+    roles: [], everyone: [...DEFAULT_PERMS], memberRoles: {}, emojis: [], stickers: [], audit: [], banned: [], timeouts: {}, invites: [],
     channels: [{ id: rid(), name: 'general', kind: 'text' }, { id: rid(), name: 'voice chat', kind: 'voice' }] };
   servers.set(s.id, s); saveServer(s);
   addMessage('ch:' + s.channels[0].id, { id: rid(), from: BOT, text: 'this is the start of #general. invite people with the code ' + s.invite + '.', ts: now() });
@@ -554,18 +558,21 @@ H.server_create = authed((c, p, u) => {
 H.server_join = authed((c, p, u) => {
   limit('user:' + u.u + ':join', 20, 600000);
   const code = str(p.code, 80).trim().toLowerCase().replace(/^.*\//, '');
-  let s = null;
+  let s = null, used = null;
   if (p.id) {
     s = servers.get(str(p.id, 20));
     // joining from explore: only servers that are listed there
     if (!s || !s.isPublic || publicProblems(s).filter(x => !/members/.test(x)).length) s = null;
-  } else if (code) s = [...servers.values()].find(x => x.invite === code) || null;
+  } else if (code) {
+    s = [...servers.values()].find(x => x.invite === code) || null;
+    if (!s) for (const x of servers.values()) { const inv = liveInvites(x).find(i => i.code === code); if (inv) { s = x; used = inv; break; } }
+  }
   if (!s) fail('that invite doesn\'t work');
   if (s.members.includes(u.u)) return { server: serverPub(s, u.u) };
   if ((s.banned || []).includes(u.u)) fail('you can\'t join this server');
   if (s.members.length >= 500) fail('that server is full');
   if (memberServers(u.u).length >= 100) fail('you\'re in too many servers');
-  s.members.push(u.u); saveServer(s);
+  s.members.push(u.u); if (used) used.uses = (used.uses || 0) + 1; saveServer(s);
   const text = s.channels.find(x => x.kind === 'text');
   if (text) addMessage('ch:' + text.id, { id: rid(), from: BOT, text: u.name + ' joined the server. say hi!', ts: now(), sys: true });
   pushServer(s); return { server: serverPub(s, u.u), welcome: s.welcome && s.welcome.on ? s.welcome : null };
@@ -611,6 +618,29 @@ H.server_update = authed((c, p, u) => {
   // a server that no longer meets the rules leaves explore by itself
   if (s.isPublic && publicProblems(s).filter(x => !/members/.test(x)).length) s.isPublic = false;
   saveServer(s); pushServer(s); return { server: serverPub(s, c.user) };
+});
+// Extra invite links: a custom name (needs manage server), how long it lasts and how many people can use it.
+H.invite_create = authed((c, p, u) => {
+  limit('user:' + u.u + ':invite', 20, 600000);
+  const s = need(c, p.id, 'create_invite');
+  if (liveInvites(s).length >= 25) fail('a server can have 25 extra invites');
+  let code = '';
+  if (p.code) {
+    if (!can(s, u.u, 'manage_server')) fail('you need manage server to pick a custom invite');
+    code = str(p.code, 40).trim().toLowerCase();
+    if (!INVITE_RE.test(code)) fail('custom invites are 3 to 24 letters, numbers or dashes');
+    if (RESERVED.has(code) || inviteTaken(code)) fail('that invite name is taken');
+  } else code = newInvite();
+  const hours = Math.max(0, Math.min(24 * 30, Math.floor(Number(p.hours) || 0)));
+  const max = Math.max(0, Math.min(1000, Math.floor(Number(p.max) || 0)));
+  const inv = { code, by: u.u, uses: 0, max, expires: hours ? now() + hours * 3600000 : 0, created: now() };
+  s.invites.push(inv); audit(s, u.u, 'made invite ' + code); saveServer(s); pushServer(s); return { invite: inv };
+});
+H.invite_delete = authed((c, p, u) => {
+  const s = need(c, p.id, 'create_invite'); const code = str(p.code, 40);
+  const inv = liveInvites(s).find(i => i.code === code); if (!inv) return {};
+  if (inv.by !== u.u && !can(s, u.u, 'manage_server')) fail('you can only remove your own invites');
+  s.invites = s.invites.filter(i => i !== inv); audit(s, u.u, 'removed invite ' + code); saveServer(s); pushServer(s); return {};
 });
 H.server_transfer = authed((c, p, u) => {
   const s = ownServer(c, p.id); const to = str(p.u, 40);
@@ -852,7 +882,7 @@ function load(entries) {
     else if (k.startsWith('server:')) {
       // servers made before roles existed
       v.roles = v.roles || []; v.everyone = v.everyone || [...DEFAULT_PERMS]; v.memberRoles = v.memberRoles || {};
-      v.emojis = v.emojis || []; v.stickers = v.stickers || []; v.created = v.created || now(); v.timeouts = v.timeouts || {};
+      v.emojis = v.emojis || []; v.stickers = v.stickers || []; v.created = v.created || now(); v.timeouts = v.timeouts || {}; v.invites = v.invites || [];
       if (!v.theme) { const t = THEMES.find(x => x[0] === String(v.color || '').toUpperCase()) || pick(THEMES); v.theme = [...t]; v.pattern = v.pattern || pick(PATTERNS.slice(0, 6)); }
       servers.set(v.id, v);
     }

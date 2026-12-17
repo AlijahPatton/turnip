@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 class Prefs private constructor(ctx: Context) {
     private val sp: SharedPreferences = ctx.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+    init { if (sp.contains("server_url")) sp.edit().remove("server_url").apply() } // older versions kept a typed address
+
     private fun b(k: String, d: Boolean) = sp.getBoolean(k, d)
     private fun s(k: String, d: String) = sp.getString(k, d) ?: d
     fun set(k: String, v: Boolean) = sp.edit().putBoolean(k, v).apply()
@@ -16,10 +18,7 @@ class Prefs private constructor(ctx: Context) {
     fun bool(k: String, d: Boolean = false) = b(k, d)
     fun str(k: String, d: String = "") = s(k, d)
 
-    // connection
-    var serverUrl: String
-        get() = s("server_url", DEFAULT_SERVER)
-        set(v) = set("server_url", v)
+    // connection (the server address is built into the app and never shown)
     var token: String?
         get() = sp.getString("token", null)
         set(v) { sp.edit().putString("token", v).apply() }
@@ -35,6 +34,11 @@ class Prefs private constructor(ctx: Context) {
     val time24 get() = b("time24", false)
     val showAvatars get() = b("show_avatars", true)
     val reduceMotion get() = b("reduce_motion", false)
+    /** turnip's own screen and pop-up animations: "turnip", "quick" or "off" */
+    val motion get() = if (reduceMotion) "off" else s("motion", "turnip")
+    val showBanners get() = b("show_banners", true)
+    val roleColors get() = b("role_colors", true)
+    val showBadges get() = b("show_badges", true)
     val roundAvatars get() = b("round_avatars", true)
 
     // chat
@@ -44,6 +48,10 @@ class Prefs private constructor(ctx: Context) {
     val showImages get() = b("show_images", true)
     val confirmDelete get() = b("confirm_delete", true)
     val showEdited get() = b("show_edited", true)
+    val customEmojis get() = b("custom_emojis", true)
+    val showStickers get() = b("show_stickers", true)
+    val bigEmoji get() = b("big_emoji", true)
+    val inviteLinks get() = b("invite_links", true)
 
     // notifications
     val notifyDms get() = b("notify_dms", true)
@@ -53,6 +61,27 @@ class Prefs private constructor(ctx: Context) {
     val notifySound get() = b("notify_sound", true)
     val notifyVibrate get() = b("notify_vibrate", true)
     val notifyPreview get() = b("notify_preview", true)
+    /** pop-ups inside turnip while it's open, instead of phone notifications */
+    val inAppBanners get() = b("in_app_banners", true)
+    val popupTop get() = s("popup_place", "top") == "top"
+    val popupLong get() = s("popup_time", "normal") == "long"
+    val popupSound get() = b("popup_haptic", true)
+    val quietHours get() = b("quiet_hours", false)
+    val quietFrom get() = s("quiet_from", "22").toIntOrNull() ?: 22
+    val quietTo get() = s("quiet_to", "7").toIntOrNull() ?: 7
+    fun inQuietHours(): Boolean {
+        if (!quietHours) return false
+        val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        return if (quietFrom <= quietTo) h in quietFrom until quietTo else h >= quietFrom || h < quietTo
+    }
+    fun serverMuted(id: String) = b("mute_$id", false)
+    fun channelMuted(id: String) = b("mute_ch_$id", false)
+    var seenAnnounce: String
+        get() = s("seen_announce", "")
+        set(v) = set("seen_announce", v)
+
+    // advanced
+    val devMode get() = b("dev_mode", false)
 
     // voice
     val startMuted get() = b("start_muted", false)
@@ -63,8 +92,11 @@ class Prefs private constructor(ctx: Context) {
     val keepScreenOn get() = b("keep_screen_on", true)
 
     companion object {
-        /** The turnip server on Cloudflare, filled in by the GitHub build once it's online. Empty means the app asks for one. */
-        val DEFAULT_SERVER: String = BuildConfig.DEFAULT_SERVER
+        /** The turnip server on Cloudflare, put in by the GitHub build. Stored scrambled, and never shown in the app. */
+        internal val SERVER: String by lazy {
+            val blob = BuildConfig.SERVER_BLOB; val mix = "turnip/sprout"
+            String(ByteArray(blob.length / 2) { i -> ((blob.substring(i * 2, i * 2 + 2).toInt(16) xor mix[i % mix.length].code xor (i * 37)) and 0xFF).toByte() })
+        }
         @Volatile private var inst: Prefs? = null
         fun get(ctx: Context): Prefs = inst ?: synchronized(this) { inst ?: Prefs(ctx).also { inst = it } }
     }

@@ -55,6 +55,18 @@ class HomeActivity : BaseActivity() {
         root.addView(profileBar, lp())
         setContentView(root)
         askNotificationsOnce()
+        handleInvite(intent)
+    }
+
+    /** Opens turnip://invite/<code> links: asks first, then joins. */
+    private fun handleInvite(i: Intent?) {
+        val data = i?.data ?: return
+        if (data.scheme != "turnip" || data.host != "invite") return
+        val code = Joins.codeFrom(data.lastPathSegment ?: return) ?: return
+        i.data = null
+        main.post {
+            confirm("join with invite $code?", "you'll join the server this invite is for.", "join") { Joins.join(this, code = code) { sv -> if (sv != null) { selected = sv.id; refresh() } } }
+        }
     }
 
     override fun onStart() {
@@ -68,7 +80,7 @@ class HomeActivity : BaseActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putString("sel", selected); outState.putString("tab", tab) }
 
-    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("tab")?.let { tab = it; selected = null; refresh() } }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); intent.getStringExtra("tab")?.let { tab = it; selected = null; refresh() }; handleInvite(intent) }
 
     private fun showConn() {
         val st = Net.state
@@ -186,6 +198,7 @@ class HomeActivity : BaseActivity() {
             }
         }
         box.addView(View(this), lp(MATCH, dp(20)))
+        if (searchField?.hasFocus() != true) Motion.stagger(box, 18)
     }
 
     private fun empty(box: LinearLayout, title: String, sub: String) {
@@ -255,22 +268,21 @@ class HomeActivity : BaseActivity() {
     // ---- a server: banner and channels ----
     private fun buildServer(s: Server) {
         val col = vertical()
-        val c = parseColor(s.color)
-        val banner = vertical().apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(shade(c, 0.85f), shade(c, 0.35f), Palette.BLACK))
-            setPadding(dp(16), dp(36), dp(12), dp(14))
-        }
+        val headBox = FrameLayout(this)
+        headBox.addView(BannerView(this).apply { set(s.theme, s.pattern, s.banner, s.id); fadeBottom = true }, flp(MATCH, MATCH))
+        val banner = vertical().apply { setPadding(dp(16), dp(64), dp(12), dp(14)) }
+        headBox.addView(banner, flp(MATCH, WRAP))
         val nameRow = horizontal()
-        nameRow.addView(label(s.name, 20f, Fonts.bold(this), Palette.WHITE).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp(0, WRAP, 1f))
+        nameRow.addView(label(s.name, 20f, Fonts.bold(this), Palette.WHITE).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END; setShadowLayer(10f, 0f, 1f, Palette.BLACK) }, lp(0, WRAP, 1f))
         nameRow.addIcon(iconButton(R.drawable.ic_more_vert, "server menu") { serverMenu(s) })
         banner.addView(nameRow, lp())
         val mine = s.owner == State.myName
         val info = horizontal()
-        info.addIcon(icon(R.drawable.ic_shield, Palette.WHITE, 16, 20), 20)
-        info.addView(label(if (mine) "verified by turnip - you own this server" else "${s.members.size} members · ${s.onlineCount()} online", 12f, Fonts.regular(this), Palette.WHITE), lp(0, WRAP, 1f).margins(l = dp(4)))
+        info.addIcon(icon(if (mine) R.drawable.ic_crown else R.drawable.ic_group, if (mine) Palette.YELLOW else Palette.WHITE, 16, 20), 20)
+        info.addView(label((if (mine) "you own this server · " else "") + "${s.members.size} members · ${s.onlineCount()} online" + if (prefs.serverMuted(s.id)) " · muted" else "", 12f, Fonts.regular(this), Palette.WHITE).apply { setShadowLayer(8f, 0f, 1f, Palette.BLACK) }, lp(0, WRAP, 1f).margins(l = dp(4)))
         banner.addView(info, lp().margins(t = dp(4)))
         if (s.desc.isNotBlank()) banner.addView(label(s.desc, 13f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(6)))
-        col.addView(banner, lp())
+        col.addView(headBox, lp())
 
         val search = field("search users or channels").apply { setText(filter); setSelection(filter.length) }
         col.addView(search, lp().margins(l = dp(12), r = dp(12), t = dp(10), b = dp(4)))
@@ -287,8 +299,9 @@ class HomeActivity : BaseActivity() {
                 a.addView(label(text, 13f, Fonts.bold(this)), lp(WRAP, WRAP).margins(l = dp(6)))
                 actions.addView(a, lp(WRAP, WRAP).margins(r = dp(8)))
             }
-            act(R.drawable.ic_person_add, "invite") { invite(s) }
-            act(R.drawable.ic_settings, "server settings") { startActivity(Intent(this, ServerSettingsActivity::class.java).putExtra("id", s.id)) }
+            if (s.can("create_invite")) act(R.drawable.ic_person_add, "invite") { invite(s) }
+            act(R.drawable.ic_group, "members") { Sheets.members(this, s) }
+            act(R.drawable.ic_settings, if (s.isMod) "server settings" else "server info") { startActivity(Intent(this, ServerSettingsActivity::class.java).putExtra("id", s.id)) }
             chBox.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(actions) }, lp().margins(b = dp(6)))
 
             for (ch in s.channels.filter { f.isEmpty() || it.name.contains(f) }) channelRow(chBox, s, ch)
@@ -296,7 +309,7 @@ class HomeActivity : BaseActivity() {
                 val people = s.members.map { State.user(it.u).copy(status = it.status) }.filter { it.u.contains(f) || it.name.lowercase().contains(f) }
                 if (people.isNotEmpty()) chBox.addView(label("people", 12f, Fonts.bold(this), Palette.TEXT_MUTED), lp().margins(l = dp(16), t = dp(12), b = dp(4)))
                 for (u in people) {
-                    val r = horizontal().apply { setPadding(dp(16), dp(6), dp(12), dp(6)); background = pressable(rounded(0, 0f)); isClickable = true; setOnClickListener { Sheets.profile(this@HomeActivity, u.u) } }
+                    val r = horizontal().apply { setPadding(dp(16), dp(6), dp(12), dp(6)); background = pressable(rounded(0, 0f)); isClickable = true; setOnClickListener { Sheets.profile(this@HomeActivity, u.u, s) } }
                     r.addView(AvatarView(this).apply { user = u; showStatus = true }, lp(dp(30), dp(30)).margins(r = dp(10)))
                     r.addView(label(u.name, 14f, Fonts.bold(this)), lp(0, WRAP, 1f))
                     chBox.addView(r, lp())
@@ -308,6 +321,7 @@ class HomeActivity : BaseActivity() {
         search.onChange { filter = it; fill() }
         searchField = search; relist = { fill() }
         fill()
+        if (searchField?.hasFocus() != true) Motion.stagger(chBox, 18)
         main.addView(ScrollView(this).apply { addView(col) }, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
@@ -340,18 +354,27 @@ class HomeActivity : BaseActivity() {
             if (ch.isVoice) startActivity(Intent(this, VoiceActivity::class.java).putExtra("cid", ch.id))
             else startActivity(ChatActivity.channelIntent(this, ch.id))
         }
-        if (s.owner == State.myName) row.setOnLongClickListener { ServerSettingsActivity.channelMenu(this, s, ch); true }
+        row.setOnLongClickListener { ServerSettingsActivity.channelMenu(this, s, ch); true }
+        if (!ch.isVoice && prefs.channelMuted(ch.id)) row.alpha = 0.55f
     }
 
     private fun serverMenu(s: Server) {
         val mine = s.owner == State.myName
-        val items = mutableListOf("invite people", "server settings", "mark as read")
+        val muted = prefs.serverMuted(s.id)
+        val items = mutableListOf<String>()
+        if (s.can("create_invite")) items.add("invite people")
+        items.add(if (s.isMod) "server settings" else "server info")
+        items.add("members")
+        items.add("mark as read")
+        items.add(if (muted) "unmute server" else "mute server")
         if (!mine) items.add("leave server")
         dialog().setTitle(s.name).setItems(items.toTypedArray()) { _, i ->
             when (items[i]) {
                 "invite people" -> invite(s)
-                "server settings" -> startActivity(Intent(this, ServerSettingsActivity::class.java).putExtra("id", s.id))
+                "server settings", "server info" -> startActivity(Intent(this, ServerSettingsActivity::class.java).putExtra("id", s.id))
+                "members" -> Sheets.members(this, s)
                 "mark as read" -> { s.channels.forEach { State.unread.remove("ch:${it.id}") }; refresh() }
+                "mute server", "unmute server" -> { prefs.set("mute_${s.id}", !muted); toast(if (muted) "${s.name} unmuted" else "${s.name} muted. you'll still hear about mentions."); refresh() }
                 "leave server" -> confirm("leave ${s.name}?", "you can join again with an invite.", "leave", true) {
                     Net.call("server_leave", "id" to s.id) { _, err -> if (err != null) toast(err) }
                 }
@@ -361,31 +384,32 @@ class HomeActivity : BaseActivity() {
 
     private fun invite(s: Server) {
         val code = s.invite ?: return
-        dialog().setTitle("invite people to ${s.name}")
-            .setMessage("share this invite code. people tap the plus button and choose join a server.\n\n$code")
-            .setPositiveButton("copy code") { _, _ ->
-                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("turnip invite", code)); toast("invite copied")
+        val link = "turnip://invite/$code"
+        val d = dialog().setTitle("invite people to ${s.name}")
+            .setMessage("share this link. in turnip, people tap it in a chat, or type the code $code under add a server.\n\n$link")
+            .setPositiveButton("copy link") { _, _ ->
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("turnip invite", link)); toast("invite copied", Popup.Kind.OK)
             }
-            .setNeutralButton("share") { _, _ -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "join my server ${s.name} on turnip with the invite code $code"), "share invite")) }
-            .setNegativeButton("close", null).show()
+            .setNeutralButton("share") { _, _ -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "join ${s.name} on turnip: $link (or type the code $code in turnip)"), "share invite")) }
+        d.setNegativeButton("custom invites") { _, _ -> startActivity(Intent(this, ServerSettingsActivity::class.java).putExtra("id", s.id).putExtra("page", "invites")) }
+        d.show()
     }
 
     private fun addServer() {
-        dialog().setTitle("add a server").setItems(arrayOf("create my own server", "join with an invite code", "explore public servers")) { _, i ->
+        dialog().setTitle("add a server").setItems(arrayOf("create my own server", "join with an invite", "explore public servers")) { _, i ->
             when (i) {
-                0 -> prompt("create a server", "server name", "${State.me?.name ?: ""}'s server".trimStart('\''), ok = "create") { n ->
+                0 -> prompt("create a server", "server name", "${State.me?.name ?: ""}'s server".trimStart('\''), message = "it gets a random look. you can change it in server settings.", ok = "create") { n ->
                     if (n.isBlank()) return@prompt
-                    Net.call("server_create", "name" to n.trim(), "color" to (State.me?.color ?: "#F2C400")) { d, err ->
-                        if (d == null) { toast(err ?: "couldn't create it"); return@call }
+                    Net.call("server_create", "name" to n.trim()) { d, err ->
+                        if (d == null) { toast(err ?: "couldn't create it", Popup.Kind.ERROR); return@call }
                         val sv = Server.from(d.getJSONObject("server")); State.servers[sv.id] = sv; selected = sv.id; refresh()
+                        toast("${sv.name} is ready", Popup.Kind.OK)
                     }
                 }
-                1 -> prompt("join a server", "invite code", ok = "join") { code ->
-                    if (code.isBlank()) return@prompt
-                    Net.call("server_join", "code" to code.trim()) { d, err ->
-                        if (d == null) { toast(err ?: "that invite doesn't work"); return@call }
-                        val sv = Server.from(d.getJSONObject("server")); State.servers[sv.id] = sv; selected = sv.id; refresh()
-                    }
+                1 -> prompt("join a server", "invite code or link", mono = true, ok = "join") { text ->
+                    val code = Joins.codeFrom(text)
+                    if (code == null) { toast("that doesn't look like an invite", Popup.Kind.WARN); return@prompt }
+                    Joins.join(this, code = code) { sv -> if (sv != null) { selected = sv.id; refresh() } }
                 }
                 2 -> startActivity(Intent(this, ExploreActivity::class.java))
             }
@@ -396,13 +420,16 @@ class HomeActivity : BaseActivity() {
     private fun buildProfileBar() {
         val me = State.me ?: User(prefs.lastUser, prefs.lastUser)
         profileBar.removeAllViews()
-        val c = parseColor(me.color)
-        val fg = textOn(c)
-        profileBar.background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(c, shade(c, 0.8f)))
+        // grey like the rest of the app until you customize your profile
+        val fg = Looks.textOver(me.theme)
+        profileBar.background = Looks.gradient(me.theme)
         profileBar.setPadding(dp(12), dp(8), dp(6), dp(8))
         profileBar.addView(AvatarView(this).apply { user = me; showStatus = true; overrideStatus = State.statusPref.takeIf { Net.state == Net.St.READY } ?: "offline" }, lp(dp(40), dp(40)))
         val t = vertical().apply { isClickable = true; setOnClickListener { Sheets.profile(this@HomeActivity, me.u) } }
-        t.addView(label(me.name, 15f, Fonts.bold(this), fg).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp())
+        val nl = horizontal()
+        nl.addView(label(me.name, 15f, Fonts.bold(this), fg).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp(WRAP, WRAP))
+        if (me.isOwner) nl.addIcon(icon(R.drawable.ic_crown, if (me.theme == null) Palette.YELLOW else fg, 14, 20, "turnip owner"), 20, l = dp(4))
+        t.addView(nl, lp())
         val handle = if (Voice.active) "in voice · ${State.serverOfChannel(Voice.channelId!!)?.channels?.firstOrNull { it.id == Voice.channelId }?.name ?: ""}" else "@${me.u}"
         t.addView(label(handle, 12f, Fonts.mono(this), colorWithAlpha(fg, 200)).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(t = dp(2)))
         profileBar.addView(t, lp(0, WRAP, 1f).margins(l = dp(10)))

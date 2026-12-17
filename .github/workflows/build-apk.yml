@@ -26,15 +26,17 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "No Cloudflare secrets yet, so the app will ask for a server address."; exit 0
+            echo "No Cloudflare secrets yet, so the app can't connect."; exit 0
           fi
           sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty') || true
           if [ -n "$sub" ]; then
+            # keep the address out of the build logs
+            echo "::add-mask::$sub"
             echo "TURNIP_SERVER=https://turnip-server.$sub.workers.dev" >> "$GITHUB_ENV"
-            echo "The app will connect to https://turnip-server.$sub.workers.dev"
+            echo "Found the turnip server address."
           else
-            echo "::warning::Couldn't read the workers.dev name, so the app will ask for a server address."
+            echo "::warning::Couldn't read the workers.dev name, so the app can't connect."
           fi
 
       - name: Build debug APK

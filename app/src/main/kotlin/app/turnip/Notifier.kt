@@ -53,24 +53,38 @@ object Notifier {
     private fun body(ctx: Context, m: Msg): String {
         if (!Prefs.get(ctx).notifyPreview) return "new message"
         if (m.text.isNotBlank()) return m.text
+        if (m.sticker != null) return "sent a sticker"
         return if (m.hasImg) "sent a picture" else "new message"
     }
 
+    /** Do not disturb, or quiet hours: nothing pings. */
+    private fun hushed(p: Prefs) = State.statusPref == "dnd" || p.inQuietHours()
+
+    /** While turnip is open, messages show as turnip's own pop-up banner instead of a phone notification. */
+    private fun inApp(p: Prefs, title: String, text: String, from: User, open: (BaseActivity) -> Unit): Boolean {
+        if (!p.inAppBanners || Popup.current == null) return false
+        Popup.message(title, text, from, open); return true
+    }
+
     fun dm(ctx: Context, from: User, m: Msg) {
-        val p = Prefs.get(ctx); if (!p.notifyDms || State.me?.status == "dnd") return
+        val p = Prefs.get(ctx); if (!p.notifyDms || hushed(p)) return
+        if (inApp(p, from.name, body(ctx, m), from) { it.startActivity(ChatActivity.dmIntent(it, from.u)) }) return
         post(ctx, ("dm" + from.u).hashCode(), from.name, body(ctx, m), ChatActivity.dmIntent(ctx, from.u), CH_MSG)
     }
 
     fun channel(ctx: Context, s: Server, ch: Channel?, from: User, m: Msg, mention: Boolean) {
         if (ch == null) return
-        val p = Prefs.get(ctx); if (State.me?.status == "dnd") return
+        val p = Prefs.get(ctx); if (hushed(p)) return
+        if ((p.serverMuted(s.id) || p.channelMuted(ch.id)) && !mention) return
         if (!(p.notifyAll || (mention && p.notifyMentions))) return
+        if (inApp(p, "${from.name} in #${ch.name}", body(ctx, m), from) { it.startActivity(ChatActivity.channelIntent(it, ch.id)) }) return
         post(ctx, ("ch" + ch.id).hashCode(), "${from.name} in #${ch.name}", (if (p.notifyPreview) "${s.name}: " else "") + body(ctx, m),
             ChatActivity.channelIntent(ctx, ch.id), CH_MSG)
     }
 
     fun request(ctx: Context, from: User) {
-        if (!Prefs.get(ctx).notifyRequests) return
+        val p = Prefs.get(ctx); if (!p.notifyRequests || hushed(p)) return
+        if (inApp(p, "friend request", "${from.name} (@${from.u}) wants to be friends", from) { Sheets.profile(it, from.u) }) return
         post(ctx, ("rq" + from.u).hashCode(), "friend request", "${from.name} (@${from.u}) wants to be friends",
             Intent(ctx, HomeActivity::class.java).putExtra("tab", "received"), CH_REQ)
     }

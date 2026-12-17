@@ -2,6 +2,69 @@
 
 Each version here becomes a GitHub release with the APK attached. The newest is at the top.
 
+## 0.4.0
+
+A big one: make turnip yours, run your server your way, and a lot more settings.
+
+**Customize your profile**
+- New "customize my profile" page with a live preview of your profile card and account bar.
+- Pick a banner picture, or build one from two colours and a pattern (stripes, dots, waves, grid and more).
+- Add pronouns, a longer bio and a picture colour.
+- Profiles and the account bar are turnip grey until you change them. "Reset to turnip grey" puts it back.
+
+**Profiles**
+- Profiles now open as a turnip sheet with your banner, badges, roles in the server you're in, and when you joined turnip.
+- Badges: turnip owner, staff, supporter, bug hunter, artist and tester.
+- The turnip owner account, @alijahpatton, has a purple crown. Server owners have a yellow one.
+
+**Server looks**
+- Every new server gets its own random banner colours and pattern. Change it any time in server settings > looks.
+- Servers can have a banner picture, shown at the top of the channel list.
+
+**Server settings**
+- A full settings menu: overview, looks, invites, roles, @everyone permissions, members, bans, emojis, stickers, channels, moderation, welcome message, explore listing and the audit log.
+- Roles with colours, order, "show separately" and 16 permissions, including administrator.
+- Time members out, kick or ban them with a reason, and unban them later.
+- Up to 50 custom emojis and 20 stickers per server.
+- Moderation: verification levels, blocked words and NSFW marking.
+- A welcome pop-up with your server rules for new members.
+- Slow mode, read-only and NSFW per channel, and channels can be moved up and down.
+- Hand your server to someone else with "transfer ownership".
+
+**Invite links**
+- Make custom invite links with your own name, an expiry time and a limit on uses.
+- Links look like turnip://invite/your-name. Tap one in chat to see a join pop-up.
+- The server checks every invite, so expired or used-up links stop working.
+
+**Explore rules**
+- To go on explore, a server needs at least 5 members, has to be at least a week old, can't be NSFW, and needs a description, an icon, server rules and a verification level of low or higher.
+- Server settings > explore shows a checklist of what's still missing.
+
+**Chat**
+- Use your server's emojis with :name:, and send stickers from the new emoji and sticker picker.
+- Messages that are only emoji show bigger.
+- Names show in their top role's colour.
+- Moderators with "delete other people's messages" can remove messages.
+
+**Pop-ups and notifications**
+- turnip's own pop-ups and message banners instead of Android's.
+- Choose where they show, how long they stay and whether they buzz.
+- Quiet hours, and mute any server or channel.
+
+**Transitions**
+- turnip's own screen, pop-up and sheet animations instead of Android's.
+- Settings > appearance > screen animations: turnip, quick fades or off.
+
+**More settings**
+- Appearance: banners, role colours and badges on or off.
+- Chat: server emojis, big emoji, stickers and tappable invite links.
+- Advanced: developer mode (copy ids) and clearing saved emojis, stickers and banners.
+
+**Safety**
+- The server address is no longer shown anywhere in the app, and it's kept out of the build logs.
+- The server now checks every request: you have to be signed in, actions are limited per minute, and every change is checked against your roles.
+- Nobody else can sign up as @alijahpatton.
+
 ## 0.3.1
 
 turnip now uses its real logo.

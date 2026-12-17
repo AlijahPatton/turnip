@@ -2,6 +2,20 @@
 
 Each version here becomes a GitHub release with the APK attached. The newest is at the top.
 
+## 0.3.1
+
+turnip now uses its real logo.
+
+**Logo**
+- The new turnip logo is on the welcome screen, the sign-in cards, the home header and Settings > about.
+- It's the slab "turnip" wordmark with the underline that joins the p, and the turnip beside it.
+- With color mode on, the underline turns purple and the turnip is purple and green. With it off, the whole logo is white.
+- The logo is drawn sharp at every size.
+
+**Fixes**
+- Settings > about no longer shows a second, separate turnip above the logo.
+- The sign-in cards no longer show the turnip twice.
+
 ## 0.3.0
 
 turnip now has a real server, so you can chat with people on other phones.

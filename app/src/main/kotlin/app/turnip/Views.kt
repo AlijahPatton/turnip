@@ -1,5 +1,9 @@
 package app.turnip
 
+import android.graphics.PorterDuffColorFilter
+
+import android.graphics.PorterDuff
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -33,39 +37,56 @@ class TurnipMark(ctx: Context) : ImageView(ctx) {
     }
 }
 
-/** The "turnip" wordmark in Fira Code with the underline that runs into the p. */
-class LogoView(ctx: Context, sizeSp: Float, var color: Int = Palette.WHITE) : View(ctx) {
-    private val text = "turnip"
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Fonts.logo(ctx)
-        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, ctx.resources.displayMetrics)
-    }
-    private val pBounds = Rect()
-    private val textBounds = Rect()
+/**
+ * The turnip logo from AliP's artwork: the slab "turnip" wordmark, its underline joined to the p,
+ * and the turnip to the right. White normally; in color mode the underline turns purple and the
+ * turnip uses its purple-and-green version. sizeSp sets the wordmark's height.
+ */
+class LogoView(ctx: Context, sizeSp: Float, var color: Int = Palette.WHITE, private val withMark: Boolean = true) : View(ctx) {
+    private val word = BitmapFactory.decodeResource(ctx.resources, R.drawable.logo_word)
+    private val mark = BitmapFactory.decodeResource(ctx.resources,
+        if (Palette.colorMode) R.drawable.turnip_color else R.drawable.logo_mark)
+    private val h = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp * 0.95f, ctx.resources.displayMetrics)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val dst = RectF()
 
-    init {
-        paint.getTextBounds("p", 0, 1, pBounds)
-        paint.getTextBounds(text, 0, text.length, textBounds)
-    }
+    init { contentDescription = "turnip" }
 
-    private val thick get() = paint.textSize * 0.085f
+    // Proportions measured from the artwork, in wordmark heights.
+    private companion object {
+        const val WORD_W = 2.8107f
+        const val BAR_TOP = 0.8755f
+        const val MARK_X = 3.1056f
+        const val MARK_Y = 0.1077f
+        const val MARK_W = 0.6298f
+        const val MARK_H = 0.7678f
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val w = paint.measureText(text) + paddingLeft + paddingRight
-        val h = (-textBounds.top + pBounds.bottom + thick * 0.2f) + paddingTop + paddingBottom
-        setMeasuredDimension(w.toInt() + 1, h.toInt() + 1)
+        val w = (if (withMark) (MARK_X + MARK_W) * h else WORD_W * h) + paddingLeft + paddingRight
+        setMeasuredDimension(w.toInt() + 1, (h + paddingTop + paddingBottom).toInt() + 1)
     }
 
     override fun onDraw(canvas: Canvas) {
-        paint.color = color
-        val baseline = paddingTop - textBounds.top.toFloat()
-        val x0 = paddingLeft.toFloat()
-        canvas.drawText(text, x0, baseline, paint)
-        val adv = paint.measureText("t")
-        val bottom = baseline + pBounds.bottom
-        val stemRight = x0 + adv * 5 + pBounds.left + thick * 1.45f
-        paint.color = if (Palette.colorMode) Palette.TURNIP_PURPLE else color
-        canvas.drawRect(x0 + adv * 0.06f, bottom - thick, stemRight, bottom, paint)
+        val x0 = paddingLeft.toFloat(); val y0 = paddingTop.toFloat()
+        dst.set(x0, y0, x0 + WORD_W * h, y0 + h)
+        val split = y0 + BAR_TOP * h
+        canvas.save(); canvas.clipRect(dst.left, dst.top, dst.right, split)
+        paint.colorFilter = PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+        canvas.drawBitmap(word, null, dst, paint); canvas.restore()
+        canvas.save(); canvas.clipRect(dst.left, split, dst.right, dst.bottom)
+        val bar = if (Palette.colorMode) Palette.TURNIP_PURPLE else color
+        paint.colorFilter = PorterDuffColorFilter(bar, PorterDuff.Mode.SRC_IN)
+        canvas.drawBitmap(word, null, dst, paint); canvas.restore()
+        if (!withMark) return
+        // Fit the turnip into its box without stretching.
+        val bw = MARK_W * h; val bh = MARK_H * h
+        val sc = minOf(bw / mark.width, bh / mark.height)
+        val mw = mark.width * sc; val mh = mark.height * sc
+        val mx = x0 + MARK_X * h + (bw - mw) / 2; val my = y0 + MARK_Y * h + (bh - mh) / 2
+        dst.set(mx, my, mx + mw, my + mh)
+        paint.colorFilter = if (Palette.colorMode) null else PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN)
+        canvas.drawBitmap(mark, null, dst, paint)
     }
 }
 

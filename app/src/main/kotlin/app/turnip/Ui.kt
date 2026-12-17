@@ -224,8 +224,7 @@ fun Context.card(): LinearLayout = vertical().apply {
 
 /** Small turnip icon plus the "turnip" wordmark, as on top of each card. */
 fun Context.cardBrand(): LinearLayout = horizontal().apply {
-    addView(TurnipMark(this@cardBrand), lp(dp(20), dp(20)))
-    addView(LogoView(this@cardBrand, sizeSp = 17f), lp(WRAP, WRAP).margins(l = dp(7)))
+    addView(LogoView(this@cardBrand, sizeSp = 17f), lp(WRAP, WRAP))
 }
 
 fun Context.screenBackground(): GradientDrawable =

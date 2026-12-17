@@ -283,8 +283,7 @@ class SettingsActivity : BaseActivity() {
 
     private fun about() {
         val top = vertical().apply { gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(20), 0, dp(6)) }
-        top.addView(TurnipMark(this), lp(dp(54), dp(60)))
-        top.addView(LogoView(this, 30f), lp(WRAP, WRAP).margins(t = dp(12)))
+        top.addView(LogoView(this, 30f), lp(WRAP, WRAP).margins(t = dp(4)))
         top.addView(label("version ${BuildConfig.VERSION_NAME}", 12f, Fonts.mono(this), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(t = dp(8)))
         body.addView(top, lp())
         header("legal")

@@ -16,8 +16,8 @@ android {
         applicationId = "app.turnip"
         minSdk = 23
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.3.1"
         // The GitHub build sets TURNIP_SERVER to the Cloudflare address so the app connects on its own.
         val server = (System.getenv("TURNIP_SERVER") ?: "").filter { it.isLetterOrDigit() || it in ":/.-_" }
         buildConfigField("String", "DEFAULT_SERVER", "\"$server\"")

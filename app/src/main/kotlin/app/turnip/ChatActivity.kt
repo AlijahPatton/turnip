@@ -48,6 +48,9 @@ class ChatActivity : BaseActivity() {
     private lateinit var uploadBar: UploadBar
     private lateinit var connBar: TextView
     private val attErr = HashMap<String, String>()
+    private lateinit var cmdBox: LinearLayout
+    private var cmds: List<JSONObject>? = null
+    private var cmdsAt = 0L
     private var recorder: android.media.MediaRecorder? = null
     private val onNet: (Net.St) -> Unit = { conn() }
     private val rows = ArrayList<Msg>()
@@ -120,6 +123,8 @@ class ChatActivity : BaseActivity() {
         uploadBar = UploadBar(this)
         root.addView(uploadBar, lp())
 
+        cmdBox = vertical().apply { setBackgroundColor(Palette.PANEL); setPadding(dp(6), dp(4), dp(6), dp(4)); gone() }
+        root.addView(cmdBox, lp())
         val composer = horizontal().apply { setPadding(dp(8), dp(8), dp(8), dp(10)) }
         composer.addIcon(iconButton(R.drawable.ic_add, "send a picture, video, voice message, file or poll", Palette.WHITE, 22, 40) { attach() }.apply { background = pressable(oval(Palette.PANEL)) })
         val box = horizontal().apply { background = rounded(Palette.FIELD, dp(22).toFloat()); setPadding(dp(14), 0, dp(4), 0) }
@@ -225,7 +230,41 @@ class ChatActivity : BaseActivity() {
         typingLine.text = when (names.size) { 0 -> ""; 1 -> "${names[0]} is saying something..."; 2 -> "${names[0]} and ${names[1]} are saying something..."; else -> "a few people are saying something..." }
     }
 
+    // ---- slash commands ----
+    /** While you type a / command, shows the commands you can use here, from turnip and the bots in this chat. */
+    private fun slash() {
+        val t = input.text.toString()
+        if (!t.startsWith("/") || t.contains(' ') || t.contains('\n') || editing != null) { cmdBox.gone(); return }
+        val list = cmds
+        if (list == null || System.currentTimeMillis() - cmdsAt > 60_000) {
+            cmdsAt = System.currentTimeMillis()
+            Net.call("bot_commands", "conv" to convId) { d, _ -> cmds = d?.optJSONArray("commands")?.objects() ?: emptyList(); slash() }
+            if (list == null) return
+        }
+        val q = t.removePrefix("/").lowercase()
+        val hits = list.filter { it.optString("name").startsWith(q) }.take(30)
+        cmdBox.removeAllViews()
+        if (hits.isEmpty()) { cmdBox.gone(); return }
+        val inner = vertical()
+        for (c in hits) {
+            val name = c.optString("name")
+            val r = horizontal().apply {
+                gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(7), dp(8), dp(7)); background = pressable(rounded(0, dp(10).toFloat())); isClickable = true
+                setOnClickListener { input.setText("/$name "); input.setSelection(input.text.length); cmdBox.gone() }
+            }
+            r.addView(AvatarView(this).apply { user = State.users[c.optString("bot")] ?: User(c.optString("bot"), c.optString("botName"), bot = true) }, lp(dp(26), dp(26)))
+            val col = vertical()
+            col.addView(label("/$name" + c.optString("args").let { if (it.isNotBlank()) " $it" else "" }, 13.5f, Fonts.monoBold(this)), lp())
+            col.addView(label(c.optString("botName") + " · " + c.optString("desc"), 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp())
+            r.addView(col, lp(0, WRAP, 1f).margins(l = dp(10)))
+            inner.addView(r, lp())
+        }
+        cmdBox.addView(ScrollView(this).apply { addView(inner) }, lp(MATCH, if (hits.size > 4) dp(220) else WRAP))
+        cmdBox.gone(false)
+    }
+
     private fun typed() {
+        slash()
         if (!prefs.sendTyping || input.text.isEmpty()) return
         val now = System.currentTimeMillis()
         if (now - lastTypingSent < 3500) return
@@ -255,6 +294,7 @@ class ChatActivity : BaseActivity() {
         replyTo?.let { p.put("replyTo", it.id) }
         if (dmWith != null) p.put("to", dmWith) else p.put("cid", cid)
         if (sticker == null && poll == null && att == null) input.setText("")
+        cmdBox.gone()
         clearCompose()
         Net.call(if (dmWith != null) "dm_send" else "ch_send", p) { d, err ->
             val msgs = State.conv(convId).msgs
@@ -264,6 +304,7 @@ class ChatActivity : BaseActivity() {
                 val again: (() -> Unit)? = if (text.isEmpty()) ({ send(img, sticker, poll, att) }) else null
                 Errors.show(this, err, "couldn't send that", again); return@call
             }
+            if (d.optBoolean("cmd")) { msgs.removeAll { it.id == local.id }; reload(stick = true); return@call }
             val m = Msg.from(d.getJSONObject("msg")); State.addMsg(convId, m)
             msgs.removeAll { it.id == local.id }
             if (dmWith != null) { State.dmLast[dmWith!!] = m }
@@ -845,7 +886,7 @@ class ChatActivity : BaseActivity() {
 
     // ---- long press menu ----
     private fun menu(m: Msg) {
-        if (m.pending || m.sys) return
+        if (m.pending || m.sys || m.eph) return
         val mine = m.from == State.myName
         val sv = server()
         val mod = (sv?.can("manage_messages") == true) || State.me?.isOwner == true
@@ -961,6 +1002,9 @@ class ChatActivity : BaseActivity() {
             else row.addView(AvatarView(this).apply { user = u; isClickable = true; setOnClickListener { Sheets.profile(this@ChatActivity, u.u, server()) } }, lp(dp(avSize), dp(avSize)))
         }
         val col = vertical()
+        m.cmd?.let { (who, name) ->
+            col.addView(label("↪ " + State.user(who).name + " used /" + name, 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(b = dp(2)))
+        }
         if (m.replyTo != null) {
             val orig = State.conv(convId).msgs.firstOrNull { it.id == m.replyTo }
             col.addView(label("↪ " + (orig?.let { "${State.user(it.from).name}: ${preview(it)}" } ?: "a message that isn't loaded"), 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(b = dp(2)))
@@ -1010,6 +1054,12 @@ class ChatActivity : BaseActivity() {
             }
         }
         m.att?.let { col.addView(attView(m, it), lp(WRAP, WRAP).margins(t = dp(4))) }
+        for (b in m.manual) col.addView(manualCard(b), lp(WRAP, WRAP).margins(t = dp(4)))
+        if (m.eph) col.addView(horizontal().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addIcon(icon(R.drawable.ic_visibility_off, Palette.TEXT_MUTED, 12, 14), 14)
+            addView(label("only you can see this", 11f, Fonts.regular(this@ChatActivity), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(l = dp(4)))
+        }, lp().margins(t = dp(3)))
         m.poll?.let { col.addView(pollView(m, it), lp().margins(t = dp(4))) }
         if (prefs.showReactions && m.reacts.isNotEmpty()) col.addView(reactionsRow(m), lp().margins(t = dp(5)))
         if (m.pinned) col.addView(horizontal().apply {

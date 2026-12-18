@@ -75,6 +75,9 @@
         <activity android:name=".ChatActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".VoiceActivity" android:screenOrientation="portrait" android:supportsPictureInPicture="true" android:resizeableActivity="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
         <activity android:name=".ExploreActivity" android:screenOrientation="portrait" />
+        <activity android:name=".BotsActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".BotEditActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ManualActivity" android:screenOrientation="portrait" />
         <activity android:name=".ServerSettingsActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EditProfileActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />
         <activity android:name=".OwnerActivity" android:screenOrientation="portrait" android:windowSoftInputMode="adjustResize" />

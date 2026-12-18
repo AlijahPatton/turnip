@@ -112,6 +112,11 @@ class SettingsActivity : BaseActivity() {
         header("settings")
         val list = card()
         for ((k, v) in sections) list.item(v.first, v.second, v.third) { open(k) }
+        header("bots")
+        val bl = card()
+        bl.item(R.drawable.ic_smart_toy, "discover bots", "turns, sprout, radish and bots people made") { BotsActivity.open(this, "discover") }
+        bl.item(R.drawable.ic_extension, "authorized apps", "bots you let talk to you, and what they can do") { BotsActivity.open(this, "apps") }
+        bl.item(R.drawable.ic_terminal, "my bots", "make a bot with commands, replies and a manual. no code needed.") { BotsActivity.open(this, "mine") }
         body.addView(label("turnip ${BuildConfig.VERSION_NAME}", 12f, Fonts.mono(this), Palette.TEXT_MUTED).apply { gravity = Gravity.CENTER }, lp().margins(t = dp(22)))
     }
 

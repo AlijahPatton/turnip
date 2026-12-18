@@ -127,7 +127,7 @@ class ExploreActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         if (prefs.token == null) return
         val root = vertical().apply { setBackgroundColor(Palette.BLACK) }
-        root.addView(topBar("explore servers", iconButton(R.drawable.ic_refresh, "refresh") { load() }), lp())
+        root.addView(topBar("explore servers", iconButton(R.drawable.ic_smart_toy, "discover bots") { BotsActivity.open(this) }, iconButton(R.drawable.ic_refresh, "refresh") { load() }), lp())
         list = vertical().apply { setPadding(dp(12), dp(4), dp(12), dp(20)) }
         root.addView(ScrollView(this).apply { addView(list) }, lp(MATCH, 0, 1f))
         setContentView(root)
@@ -189,7 +189,7 @@ class ServerSettingsActivity : BaseActivity() {
     private lateinit var scroll: ScrollView
     private var page = "menu"
     private var roleDraft: Role? = null
-    private val onState: (String) -> Unit = { if (it == "servers" && page != "role" && page != "welcome") render() }
+    private val onState: (String) -> Unit = { if (it == "servers" && page != "role" && page != "welcome" && page != "turns" && page != "sprout") render() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -213,7 +213,7 @@ class ServerSettingsActivity : BaseActivity() {
     @Deprecated("framework callback")
     override fun onBackPressed() { back() }
 
-    private fun back() { if (page == "menu" || intent.getStringExtra("page") == page) finish() else go(if (page == "role") "roles" else "menu") }
+    private fun back() { if (page == "menu" || intent.getStringExtra("page") == page) finish() else go(when (page) { "role" -> "roles"; "turns", "sprout" -> "bots"; else -> "menu" }) }
     private fun go(p: String) { page = p; render(); scroll.scrollTo(0, 0) }
 
     private val srv get() = State.servers[id]
@@ -259,11 +259,14 @@ class ServerSettingsActivity : BaseActivity() {
             "welcome" -> welcome(s)
             "public" -> public(s)
             "audit" -> audit(s)
+            "bots" -> botsPage(s)
+            "turns" -> turnsPage(s)
+            "sprout" -> sproutPage(s)
             else -> menu(s)
         }
         title.text = when (page) {
             "menu" -> "server settings"; "role" -> roleDraft?.name ?: "role"; "everyone" -> "@everyone"; "public" -> "public server"
-            "audit" -> "audit log"; "welcome" -> "welcome and rules"; else -> page
+            "audit" -> "audit log"; "welcome" -> "welcome and rules"; "turns" -> "turns settings"; "sprout" -> "sprout settings"; else -> page
         }
         Motion.stagger(body, 16)
     }
@@ -292,6 +295,7 @@ class ServerSettingsActivity : BaseActivity() {
             row(R.drawable.ic_mood, "emojis", "${s.emojis.size} of 50 custom emojis") { go("emojis") }
             row(R.drawable.ic_sticker, "stickers", "${s.stickers.size} of 20 stickers") { go("stickers") }
         }
+        if (s.can("manage_server")) row(R.drawable.ic_smart_toy, "bots", if (s.bots.isEmpty()) "add turns, sprout and more" else "${s.bots.size} bot" + (if (s.bots.size == 1) "" else "s") + " · settings and what they can do") { go("bots") }
         if (s.can("manage_server")) row(R.drawable.ic_celebration, "welcome and rules", if (s.welcome?.on == true) "welcome card is on" else "greet new members and set rules") { go("welcome") }
 
         section("people")
@@ -616,6 +620,184 @@ class ServerSettingsActivity : BaseActivity() {
                 update("welcome" to wo, "rules" to rules.text.toString()) { toast("saved", Popup.Kind.OK) }
             }
         }, lp().margins(t = dp(8)))
+    }
+
+    // ---- bots ----
+    private fun botsPage(s: Server) {
+        note("bots only do what you let them. tap one to change its settings or what it can do.")
+        if (s.bots.isEmpty()) note("no bots here yet.")
+        for (b in s.bots) {
+            val u = State.user(b.u)
+            val sub = (if (b.perms.isEmpty()) "can't do anything yet" else b.perms.joinToString(", ") { Bots.PERM_WORDS[it] ?: it }) + " · added by @${b.by}"
+            row(R.drawable.ic_smart_toy, u.name, sub, tint = parseColor(u.color, Palette.WHITE)) { botMenu(s, b) }
+        }
+        body.addView(primaryButton("add a bot").apply { setOnClickListener { BotsActivity.open(this@ServerSettingsActivity) } }, lp().margins(t = dp(12)))
+    }
+
+    private fun botMenu(s: Server, b: BotSlot) {
+        val name = State.user(b.u).name
+        val items = ArrayList<Pair<String, () -> Unit>>()
+        if (b.kind == "turns" || b.kind == "sprout") items += "settings" to { go(b.kind) }
+        items += "what it can do" to {
+            Net.call("bot_info", "u" to b.u) { d, err ->
+                val o = d?.optJSONObject("bot") ?: run { toast(err ?: "that didn't work", Popup.Kind.ERROR); return@call }
+                Bots.consentServer(this, BotInfo.from(o), s.id, s.name, b.perms)
+            }
+        }
+        items += "manual" to { ManualActivity.open(this, b.u) }
+        items += "remove from server" to {
+            confirm("remove $name?", "it leaves ${s.name} and its settings are kept in case you add it again.", "remove", true) { call("bot_remove", "u" to b.u) { toast("$name was removed", Popup.Kind.OK) } }
+        }
+        dialog().setTitle(name).setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }.show()
+    }
+
+    private fun cfg(s: Server, kind: String): JSONObject = s.bots.firstOrNull { it.kind == kind }?.cfg ?: JSONObject()
+    private fun botU(s: Server, kind: String) = s.bots.firstOrNull { it.kind == kind }?.u ?: kind
+    private fun saveCfg(s: Server, kind: String, k: String, v: Any?, ok: () -> Unit = { toast("saved", Popup.Kind.OK) }) =
+        call("bot_config", "u" to botU(s, kind), "cfg" to JSONObject().put(k, v ?: JSONObject.NULL)) { ok() }
+
+    private fun textChannels(s: Server) = s.channels.filter { it.kind == "text" }
+    private fun chName(s: Server, cid: String?) = s.channels.firstOrNull { it.id == cid }?.let { "#" + it.name }
+    private fun pickChannel(s: Server, title: String, none: String?, f: (String?) -> Unit) {
+        val list = textChannels(s)
+        val names = (listOfNotNull(none) + list.map { "#" + it.name }).toTypedArray()
+        dialog().setTitle(title).setItems(names) { _, i -> if (none != null && i == 0) f(null) else f(list[i - if (none != null) 1 else 0].id) }.show()
+    }
+    private fun pickRoles(s: Server, title: String, current: List<String>, max: Int, f: (List<String>) -> Unit) {
+        val roles = Bots.safeRoles(s)
+        if (roles.isEmpty()) { toast("make a role without moderator powers first", Popup.Kind.WARN); return }
+        val checked = BooleanArray(roles.size) { roles[it].id in current }
+        dialog().setTitle(title).setMultiChoiceItems(roles.map { it.name }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+            .setPositiveButton("save") { _, _ -> val pick = roles.filterIndexed { i, _ -> checked[i] }.map { it.id }; if (pick.size > max) toast("up to $max roles", Popup.Kind.WARN) else f(pick) }
+            .setNegativeButton("cancel", null).show()
+    }
+    private fun roleName(s: Server, id: String) = s.roles.firstOrNull { it.id == id }?.name ?: "deleted role"
+
+    private fun messageEditor(s: Server, key: String, label: String, o: JSONObject?, hint: String) {
+        val on = o?.optBoolean("on") == true
+        val cid = o?.optString("cid")?.takeIf { it.isNotEmpty() && it != "null" }
+        val text = o?.optString("text").orEmpty()
+        fun save(on2: Boolean, cid2: String?, text2: String) = saveCfg(s, "turns", key, JSONObject().put("on", on2).put("cid", cid2 ?: JSONObject.NULL).put("text", text2))
+        toggle(if (key == "welcome") R.drawable.ic_celebration else R.drawable.ic_logout, "$label message", if (on) (chName(s, cid) ?: "first channel") + " · " + text.ifBlank { hint } else "off", on) { save(it, cid, text) }
+        if (on) {
+            row(R.drawable.ic_tag, "channel", chName(s, cid) ?: "the first text channel") { pickChannel(s, "$label channel", "the first text channel") { save(true, it, text) } }
+            row(R.drawable.ic_edit, "text", text.ifBlank { hint }) {
+                prompt("$label message", hint, text, message = "{user} is their name, {mention} pings them, {server} is this server, {count} is how many people are here.") { save(true, cid, it) }
+            }
+        }
+    }
+
+    private fun turnsPage(s: Server) {
+        val c = cfg(s, "turns")
+        section("welcome and goodbye")
+        messageEditor(s, "welcome", "welcome", c.optJSONObject("welcome"), "welcome to {server}, {mention}!")
+        messageEditor(s, "goodbye", "goodbye", c.optJSONObject("goodbye"), "{user} left {server}.")
+
+        section("roles")
+        val auto = (c.optJSONArray("autoroles")?.strings() ?: emptyList())
+        row(R.drawable.ic_label, "join roles", if (auto.isEmpty()) "give new members a role when they join" else auto.joinToString(", ") { roleName(s, it) }) {
+            pickRoles(s, "roles for new members", auto, 10) { saveCfg(s, "turns", "autoroles", JSONArray(it)) }
+        }
+        val rr = (c.optJSONArray("rr")?.objects() ?: emptyList())
+        row(R.drawable.ic_add_reaction, "new reaction role message", "people react with an emoji to get a role") { reactionRoles(s) }
+        for (x in rr) {
+            val pairs = (x.optJSONArray("pairs")?.objects() ?: emptyList())
+            row(R.drawable.ic_add_reaction, (chName(s, x.optString("cid")) ?: "#deleted") + " · ${pairs.size} roles", pairs.joinToString("  ") { it.optString("emoji").let { e -> if (e.startsWith("c:")) ":" + (s.emojis.firstOrNull { em -> em.id == e.drop(2) }?.name ?: "emoji") + ":" else e } + " " + roleName(s, it.optString("role")) }) {
+                confirm("stop this reaction role message?", "the message stays, but reacting won't give roles anymore.", "stop", true) { saveCfg(s, "turns", "rrRemove", x.optString("mid")) }
+            }
+        }
+
+        section("automod")
+        val am = c.optJSONObject("automod") ?: JSONObject()
+        fun amSave(k: String, v: Any) = saveCfg(s, "turns", "automod", JSONObject(am.toString()).put(k, v))
+        toggle(R.drawable.ic_link, "block links", "messages with web links are stopped", am.optBoolean("links")) { amSave("links", it) }
+        toggle(R.drawable.ic_person_add, "block invites", "stops invites to other servers", am.optBoolean("invites")) { amSave("invites", it) }
+        toggle(R.drawable.ic_block, "block shouting", "stops messages that are mostly capital letters", am.optBoolean("caps")) { amSave("caps", it) }
+        toggle(R.drawable.ic_shield, "slow down spam", "stops the same message sent again and again", am.optBoolean("spam")) { amSave("spam", it) }
+        val ment = am.optInt("mentions")
+        row(R.drawable.ic_group, "mention limit", if (ment == 0) "off" else "stops messages that ping more than $ment people") {
+            prompt("mention limit", "0", "$ment", message = "most people one message can ping. 0 turns it off.") { t -> amSave("mentions", t.trim().toIntOrNull()?.coerceIn(0, 50) ?: 0) }
+        }
+        note("people who can manage messages skip automod.")
+        val log = c.optString("log").takeIf { it.isNotEmpty() && it != "null" }
+        row(R.drawable.ic_history, "log channel", chName(s, log) ?: "turns writes down what automod stopped") { pickChannel(s, "log channel", "no log") { saveCfg(s, "turns", "log", it) } }
+
+        section("custom commands")
+        val cmds = (c.optJSONArray("commands")?.objects() ?: emptyList())
+        fun saveCmds(list: List<JSONObject>) = saveCfg(s, "turns", "commands", JSONArray(list))
+        for (x in cmds) row(R.drawable.ic_terminal, "/" + x.optString("name"), x.optString("reply")) {
+            dialog().setTitle("/" + x.optString("name")).setItems(arrayOf("change the reply", "delete")) { _, i ->
+                if (i == 0) prompt("/" + x.optString("name"), "what turns says", x.optString("reply"), message = "{user} is whoever used it.") { t -> saveCmds(cmds.map { if (it === x) JSONObject(it.toString()).put("reply", t) else it }) }
+                else saveCmds(cmds.filter { it !== x })
+            }.show()
+        }
+        if (cmds.size < 30) row(R.drawable.ic_add, "add a command", "${cmds.size} of 30") {
+            prompt("command name", "rules", message = "people type /name to use it.") { n ->
+                val name = n.trim().removePrefix("/").lowercase()
+                prompt("/$name", "what turns says", message = "{user} is whoever used it.") { t -> saveCmds(cmds + JSONObject().put("name", name).put("reply", t)) }
+            }
+        }
+        note("type /manual-setup @${botU(s, "turns")} in any channel to get the turns manual again.")
+    }
+
+    private fun reactionRoles(s: Server) {
+        val roles = Bots.safeRoles(s)
+        if (roles.isEmpty()) { toast("make a role without moderator powers first", Popup.Kind.WARN); return }
+        pickChannel(s, "post it in...", null) { cid ->
+            prompt("reaction role message", "react to pick your roles!", message = "the message people will react to.") { text ->
+                val pairs = JSONArray()
+                fun next() {
+                    val names = (listOf("done, post it") + roles.map { it.name }).toTypedArray()
+                    dialog().setTitle(if (pairs.length() == 0) "pick a role" else "${pairs.length()} added. pick another role?").setItems(names) { _, i ->
+                        if (i == 0) {
+                            if (pairs.length() == 0) { toast("add at least one role", Popup.Kind.WARN); return@setItems }
+                            call("bot_rr_post", "cid" to cid, "text" to text, "pairs" to pairs) { toast("posted", Popup.Kind.OK) }
+                        } else {
+                            val r = roles[i - 1]
+                            prompt("emoji for ${r.name}", "🍀", message = "type or paste one emoji.") { e -> pairs.put(JSONObject().put("emoji", e.trim()).put("role", r.id)); if (pairs.length() < 20) next() else call("bot_rr_post", "cid" to cid, "text" to text, "pairs" to pairs) { toast("posted", Popup.Kind.OK) } }
+                        }
+                    }.show()
+                }
+                next()
+            }
+        }
+    }
+
+    private fun sproutPage(s: Server) {
+        val c = cfg(s, "sprout")
+        note("sprout gives people a little xp for each message (once a minute) and levels them up.")
+        section("level-up message")
+        val ann = c.optString("announce").ifEmpty { "here" }
+        body.addView(choiceChips(listOf("here" to "in the same channel", "off" to "off", "ch" to "one channel"), if (ann == "here" || ann == "off") ann else "ch") { v ->
+            if (v == "ch") pickChannel(s, "level-up channel", null) { saveCfg(s, "sprout", "announce", it) } else saveCfg(s, "sprout", "announce", v)
+        }, lp())
+        if (ann != "here" && ann != "off") note("level-ups go to " + (chName(s, ann) ?: "a deleted channel") + ".")
+        val text = c.optString("text").takeIf { it.isNotEmpty() && it != "null" }
+        row(R.drawable.ic_edit, "message", text ?: "{mention} grew to level {level}!") {
+            prompt("level-up message", "{mention} grew to level {level}!", text.orEmpty(), message = "{user}, {mention} and {level} work here.") { saveCfg(s, "sprout", "text", it) }
+        }
+        section("rewards")
+        val rewards = (c.optJSONArray("rewards")?.objects() ?: emptyList())
+        fun saveRewards(list: List<JSONObject>) = saveCfg(s, "sprout", "rewards", JSONArray(list))
+        for (x in rewards) row(R.drawable.ic_label, "level ${x.optInt("level")}", roleName(s, x.optString("role"))) {
+            confirm("remove this reward?", "people who already have the role keep it.", "remove", true) { saveRewards(rewards.filter { it !== x }) }
+        }
+        if (rewards.size < 25) row(R.drawable.ic_add, "add a reward", "give a role when someone reaches a level") {
+            val roles = Bots.safeRoles(s)
+            if (roles.isEmpty()) { toast("make a role without moderator powers first", Popup.Kind.WARN); return@row }
+            prompt("which level?", "5", message = "a number from 1 to 200.") { lv ->
+                val n = lv.trim().toIntOrNull()?.coerceIn(1, 200) ?: run { toast("that's not a number", Popup.Kind.WARN); return@prompt }
+                dialog().setTitle("role for level $n").setItems(roles.map { it.name }.toTypedArray()) { _, i -> saveRewards(rewards + JSONObject().put("level", n).put("role", roles[i].id)) }.show()
+            }
+        }
+        section("no xp channels")
+        val noxp = (c.optJSONArray("noxp")?.strings() ?: emptyList())
+        row(R.drawable.ic_block, if (noxp.isEmpty()) "every channel gives xp" else noxp.mapNotNull { chName(s, it) }.joinToString(", "), "messages here don't count") {
+            val list = textChannels(s); val checked = BooleanArray(list.size) { list[it].id in noxp }
+            dialog().setTitle("no xp in...").setMultiChoiceItems(list.map { "#" + it.name }.toTypedArray(), checked) { _, i, v -> checked[i] = v }
+                .setPositiveButton("save") { _, _ -> saveCfg(s, "sprout", "noxp", JSONArray(list.filterIndexed { i, _ -> checked[i] }.map { it.id })) }
+                .setNegativeButton("cancel", null).show()
+        }
     }
 
     // ---- going public ----

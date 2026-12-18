@@ -133,7 +133,7 @@ object ManualPdf {
         var canvas: Canvas? = null
         var y = 0f
         val width = (W - 2 * M).toInt()
-        val foot = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 8.5f; color = 0xFF888888.toInt(); typeface = Fonts.mono(ctx) }
+        val foot = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 8.5f; this.color = 0xFF888888.toInt(); typeface = Fonts.mono(ctx) }
 
         fun endPage() { page?.let { p -> canvas?.drawText("$name manual · page $pageNo · made with turnip", M, H - 24f, foot); doc.finishPage(p) }; page = null }
         fun newPage() {

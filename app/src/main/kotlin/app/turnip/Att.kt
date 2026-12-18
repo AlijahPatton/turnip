@@ -371,6 +371,12 @@ class AttProvider : ContentProvider() {
     private fun fileFor(uri: Uri): File? {
         val ctx = context ?: return null
         val id = uri.pathSegments.firstOrNull() ?: return null
+        if (id == "manual") {
+            // bot manuals made on this phone
+            val n = uri.pathSegments.getOrNull(1) ?: return null
+            if (!Regex("^[a-z0-9._]{3,28}\\.pdf$").matches(n)) return null
+            return File(ManualPdf.dir(ctx), n).takeIf { it.isFile }
+        }
         if (!Regex("^[A-Za-z0-9_-]{6,20}$").matches(id)) return null
         return Att.cached(ctx, id)
     }
@@ -379,7 +385,7 @@ class AttProvider : ContentProvider() {
         val f = fileFor(uri) ?: throw java.io.FileNotFoundException()
         return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
     }
-    override fun getType(uri: Uri): String? = uri.pathSegments.firstOrNull()?.let { Att.known(it)?.mime }
+    override fun getType(uri: Uri): String? = uri.pathSegments.firstOrNull()?.let { if (it == "manual") "application/pdf" else Att.known(it)?.mime }
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? {
         val f = fileFor(uri) ?: return null
         val c = android.database.MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE))
@@ -391,5 +397,6 @@ class AttProvider : ContentProvider() {
 
     companion object {
         fun uri(ctx: Context, id: String, name: String): Uri = Uri.parse("content://${ctx.packageName}.files/$id/" + Uri.encode(name))
+        fun manualUri(ctx: Context, file: String): Uri = Uri.parse("content://${ctx.packageName}.files/manual/" + Uri.encode(file))
     }
 }

@@ -4,7 +4,7 @@ experience discord in a new and safe way.
 
 A native Android app written in Kotlin (no WebView, no HTML), built from the turnip Canva design, plus a small server so phones can talk to each other.
 
-**Latest: turnip 0.7.0** (on the Releases page). It has text chat, servers, **voice and video calls, and screen sharing**, plus **video messages, voice messages and files** locked on your phone, reactions, polls, pins and Twemoji.
+**Latest: turnip 0.8.0** (on the Releases page). It has text chat, servers, **voice and video calls, and screen sharing**, **video messages, voice messages and files** locked on your phone, **bots** (official ones and ones you make) with PDF manuals, reactions, polls, pins and Twemoji.
 
 ## The app
 
@@ -13,7 +13,8 @@ A native Android app written in Kotlin (no WebView, no HTML), built from the tur
 - **Friends and DMs:** friend requests, block and unblock, profiles with a name, bio, picture and color.
 - **Servers:** create or join by invite, explore public servers, text and voice channels, server settings (name, description, icon, color, channels, members, invites).
 - **Chat:** replies, edits, deletes, pictures, @mentions, emoji, typing line, reactions, polls, pins, forwarding, saved messages, and search through the whole chat.
-- **Videos, voice messages and files:** send them in any chat. Each one is locked on your phone with keys only the people in that chat have, so the server stores only scrambled files it can't open. People in the chat can watch, download, forward and react. Videos are shrunk to 480p and up to 3 minutes; files up to 15 MB.
+- **Videos, voice messages and files:** send them in any chat. Each one is locked on your phone with keys only the people in that chat have, so the server stores only scrambled files it can't open. People in the chat can watch, download, forward and react. Videos are shrunk to 480p and up to 3 minutes; files up to 15 MB. People who join later or sign in on a new phone get the key from someone who already has it, the next time that person opens turnip.
+- **Bots:** four official bots (turnip, Turns for server setup, Sprout for levels, Radish for fun), a Discover page, and bots anyone can make with commands, keyword replies and a welcome message, no code needed. A bot does nothing until you authorize it, and in servers it only gets the permissions you pick. Every bot has a PDF manual; `/manual-setup` brings it back, and `/manual-setup @botname` picks one when there's more than one bot. Type `/` in a chat to see the commands.
 - **Error messages:** clear turnip messages for no internet, too many requests, the server being down, uploads that fail or are too big, and being signed out, with a try again button where it helps.
 - **Safety:** report messages, accounts and servers to the turnip owner; community guidelines at sign-up.
 - **Video calls:** voice and video calls between friends, from the call and camera buttons at the top of a DM. Switch between the front and back camera, mute, turn the camera off and on.
@@ -59,5 +60,6 @@ Calls connect phone to phone using Cloudflare's and Google's public STUN servers
 ## Not built yet
 
 - Calls, voice and notifications work only while turnip is open or running in the background. A call can't ring a phone where turnip is fully closed.
-- You can make video *calls*, but you can't send a video file as a chat message yet (pictures only).
+- Bots made on turnip can only reply with text they were given. They can't run code or reach other websites.
+- Handing older file keys to new people trusts the server to say who is in a chat. Someone who took over the server could ask phones for keys.
 - A few strict networks block phone-to-phone calls until the TURN relay above is set up.

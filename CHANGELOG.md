@@ -2,6 +2,64 @@
 
 Each version here becomes a GitHub release with the APK attached. The newest is at the top.
 
+## 0.8.0
+
+Bots are here. Add official turnip bots to your servers, find bots other people made, or make your own with no code. Every bot comes with a PDF manual. People who join later, or sign in on a new phone, can now open older videos and files too.
+
+### Four official bots
+- **turnip:** the helper you already know. /help lists every command you can use in a chat, /tip gives a tip, and /manual-setup brings back a bot's manual.
+- **Turns:** a free server bot you can set up any way you like. Welcome and goodbye messages, roles for new members, reaction roles, automod, a log channel, up to 30 custom commands, and moderator commands (/purge, /slowmode, /lock, /unlock, /say, /welcome-test).
+- **Sprout:** levels. People get a little xp for chatting (once a minute) and level up. Pick where level-ups are announced, give roles at certain levels, and turn xp off in some channels. /rank, /leaderboard, /levels and /xp-reset.
+- **Radish:** fun. /roll, /flip, /choose, /rps, /rate, /ship and /number.
+
+### Discover bots
+- Open Settings > bots > discover bots, or the bot button at the top of explore.
+- Search, and see bots made by turnip and bots made by people on turnip.
+- Tap a bot to see what it does, its commands, what it asks to do and its manual.
+- A bot made by someone else only shows in Discover once its maker lists it and it passes a few checks.
+
+### You decide what a bot can do
+- A bot can't do anything until you authorize it.
+- To use a bot in your DMs, tap authorize and it shows what it will be able to do first.
+- To add a bot to a server, you need manage server. You pick exactly what it's allowed to do there: send messages, read messages, manage messages, manage roles or manage channels.
+- Change what a bot can do, or remove it, any time in server settings > bots. Remove an authorized app in Settings > bots > authorized apps.
+- Bots can only give roles that have no moderator powers.
+- Bots don't count as members in the member count.
+
+### Make your own bot
+- Settings > bots > my bots > make a bot. You can make up to 5.
+- Give it a name, picture, colour and description.
+- Add slash commands with a reply, and choose whether only the person who used it sees the reply.
+- Add keyword replies, and a welcome message for servers it's added to.
+- Your bot runs inside turnip, so there's nothing to host and no code to write.
+- List it in Discover when it's ready, or keep it to yourself.
+
+### PDF manuals
+- When you authorize a bot or add it to a server, turnip sends you its manual in a DM.
+- Open it inside turnip, or save it as a PDF anywhere on your phone.
+- Bot makers write their own manual: an intro and as many sections as they like. Commands and permissions are added for them.
+- Lost the manual or deleted it? Type /manual-setup to get it back.
+- If there's more than one bot in the chat or server, name the bot: /manual-setup @turns. Plain /manual-setup works when there's only one.
+
+### Slash commands
+- Type / in any chat to see every command you can use there, with the bot it comes from.
+- Tap one to fill it in.
+- Replies that only you can see are marked "only you can see this".
+
+### Server settings for bots
+- Server settings has a new bots page with each bot, what it can do, its settings and its manual.
+- Turns and Sprout each have their own settings page.
+- Reaction roles: pick a channel, write the message, then pick roles and an emoji for each. Turns posts it, and people react to get the role.
+
+### Older videos and files for new people
+- People who join a chat later, and anyone who signs in on a new phone, can now open videos, voice messages and files sent before.
+- Files stay scrambled on the server. When someone new needs the key, the phone of someone who already has it hands it over, locked for the new person, the next time that person opens turnip.
+- Until that happens, the message says it's waiting for the key.
+- Pictures already worked for later joiners and haven't changed.
+
+### Fixes
+- The 0.7.0 release notes said the download got smaller. It didn't, sorry about that.
+
 ## 0.7.0
 
 Videos, voice messages and files in every chat, locked on your phone, plus clear error messages and tidier pop-ups.
@@ -21,7 +79,7 @@ Videos, voice messages and files in every chat, locked on your phone, plus clear
 - Every video, voice message and file is locked on the sender's phone before it leaves, with keys only the people in that chat have.
 - The server only ever stores scrambled pieces it can't open. Nobody running the server, the turnip owner included, can watch them. Reports only say a message had a video.
 - Forwarding locks it again for the new chat, on your phone.
-- People who join a chat later, or sign in on a new phone, can't open what was sent before that.
+- People who join a chat later, or sign in on a new phone, can't open what was sent before that. (0.8.0 changes this.)
 - Pictures are sent the same way as before for now.
 
 ### Saved messages and media

@@ -26,7 +26,10 @@ function client() {
   return {
     ws, events,
     open: () => new Promise(r => ws.on('open', r)),
-    call: (t, p = {}) => new Promise((res, rej) => { const id = ++n; wait.set(id, { res, rej }); ws.send(JSON.stringify({ id, t, p })); }),
+    call: async function call(t, p = {}, tries = 0) {
+      try { return await new Promise((res, rej) => { const id = ++n; wait.set(id, { res, rej }); ws.send(JSON.stringify({ id, t, p })); }); }
+      catch (e) { if (e.message === 'too many requests, slow down a little' && tries < 20) { await new Promise(r => setTimeout(r, 300)); return call(t, p, tries + 1); } throw e; }
+    },
     next: (f, ms = 3000) => new Promise((res, rej) => {
       const i = events.findIndex(f); if (i >= 0) return res(events.splice(i, 1)[0]);
       const w = { f, res }; waiters.push(w); setTimeout(() => rej(new Error('timeout waiting for event')), ms);
@@ -226,13 +229,78 @@ function stop(p) {
     await a.call('att_chunk', { id: at.id, i: 0, data: big.toString('base64') });
     await a.call('att_chunk', { id: at.id, i: 1, data: tail.toString('base64') });
     await a.call('att_end', { id: at.id }); step('upload in locked pieces');
-    const cz = client(); await cz.open(); await cz.call('signup', { username: 'zed', key: key() });
+    const zkey = key(); const cz = client(); await cz.open(); await cz.call('signup', { username: 'zed', key: zkey });
     await assert.rejects(cz.call('att_info', { id: at.id }), /not yours/); cz.ws.close(); step('people outside the chat can\'t fetch it');
     const vm = await a.call('dm_send', { to: 'bob', att: at.id, text: 'look' }); assert.strictEqual(vm.msg.att.kind, 'video');
     await assert.rejects(a.call('dm_send', { to: 'bob', att: at.id }), /isn't ready/); step('upload used by one message only');
     const inf = await b.call('att_info', { id: at.id }); assert.deepStrictEqual(Object.keys(inf.keys), [dkb.id]); assert.strictEqual(inf.n, 2);
     const g0 = await b.call('att_get', { id: at.id, i: 0 }); assert.strictEqual(g0.data, big.toString('base64')); step('each device gets only its own sealed key');
     globalThis.videoId = at.id;
+    // a new phone gets keys for older videos from a phone that can already open them
+    const dkb2 = await b.call('device_key', { pub: pk(3) });
+    await a.next(e => e.ev === 'att_share'); step('people who can open a video hear about a new phone');
+    const nd = await a.call('att_needs'); const item = nd.items.find(x => x.id === at.id);
+    assert(item && item.need.length === 1 && item.need[0].id === dkb2.id); step('which devices still need keys');
+    const z2 = client(); await z2.open(); await z2.call('login', { username: 'zed', key: zkey });
+    await assert.rejects(z2.call('att_share', { id: at.id, eph: pk(9), keys: {} }), /not yours|can't open/); z2.ws.close();
+    const sh = await a.call('att_share', { id: at.id, eph: pk(5), keys: { [dkb2.id]: 'bmV3a2V5', [dka.id]: 'aGFjaw', fake: 'eA' } }); assert.strictEqual(sh.added, 1);
+    await b.next(e => e.ev === 'att_shared' && e.id === at.id);
+    const inf2 = await b.call('att_info', { id: at.id }); assert.strictEqual(inf2.keys[dkb2.id], 'bmV3a2V5'); assert.strictEqual(inf2.ephs[dkb2.id], pk(5)); assert.strictEqual(inf2.keys[dkb.id], 'Ym9ic2tleQ');
+    assert.strictEqual((await a.call('att_needs')).items.length, 0); step('a new phone can open older videos, keys still sealed');
+
+    // bots
+    const disc = await a.call('bots_discover'); const names = disc.bots.map(x => x.u);
+    assert(['turns', 'sprout', 'radish'].every(n => names.includes(n)) && disc.bots.every(x => x.official)); step('official bots on discover');
+    await assert.rejects(a.call('dm_send', { to: 'radish', text: 'hi' }), /authorize/); step('bots need authorizing first');
+    await a.call('bot_authorize', { u: 'radish' });
+    const man = await a.next(e => e.ev === 'dm' && e.with === 'radish' && e.msg.manual); assert.deepStrictEqual(man.msg.manual, ['radish']); step('authorizing gives the manual');
+    const r1 = await a.call('dm_send', { to: 'radish', text: '/roll 2d6' }); assert(r1.cmd);
+    const roll = await a.next(e => e.ev === 'dm' && e.with === 'radish' && e.msg.cmd); assert(/= \d+/.test(roll.msg.text)); step('slash commands in a bot DM');
+    const bman = await a.call('bot_manual', { u: 'turns' }); assert(bman.manual.sections.length >= 5 && bman.commands.some(x => x.name === 'purge')); step('bot manuals');
+    await assert.rejects(b.call('bot_add', { id: server.id, u: 'turns' }), /permission/); step('only manage server can add bots');
+    await a.call('bot_add', { id: server.id, u: 'turns', perms: ['send_messages', 'read_messages', 'manage_roles', 'manage_messages', 'manage_channels', 'administrator'] });
+    const sv9 = (await a.call('sync')).servers.find(x => x.id === server.id); const tb = sv9.bots.find(x => x.u === 'turns');
+    assert(tb && !tb.perms.includes('administrator') && sv9.members.some(m => m.u === 'turns')); step('bot added with only the permissions it asked for');
+    await a.next(e => e.ev === 'dm' && e.with === 'turnip' && e.msg.manual && e.msg.manual[0] === 'turns'); step('manual sent when a bot joins a server');
+    const gen = sv9.channels.find(x => x.kind === 'text');
+    await a.call('bot_add', { id: server.id, u: 'sprout' }); await a.call('bot_add', { id: server.id, u: 'radish' });
+    const cmds = await b.call('bot_commands', { conv: 'ch:' + gen.id }); const cn = cmds.commands.map(x => x.name);
+    assert(['help', 'manual-setup', 'purge', 'rank', 'roll'].every(x => cn.includes(x))); step('commands listed for a channel');
+    await a.call('server_update', { id: server.id, verification: 'none' });
+    const ms = await b.call('ch_send', { cid: gen.id, text: '/manual-setup' }); assert(ms.cmd);
+    const mse = await b.next(e => e.ev === 'ch_msg' && e.msg.eph && e.msg.manual); assert(mse.msg.manual.includes('turns') && mse.msg.manual.includes('turnip'));
+    await sleep(200); assert(!a.events.some(e => e.ev === 'ch_msg' && e.msg.eph)); step('/manual-setup brings manuals back, only for you');
+    await a.call('member_roles', { id: server.id, u: 'bob', roles: [] });
+    await a.call('bot_config', { id: server.id, u: 'turns', cfg: { automod: { links: true }, commands: [{ name: 'socials', reply: 'hi {user}, args: {args}' }] } });
+    await assert.rejects(b.call('ch_send', { cid: gen.id, text: 'go to https://example.com' }), /turns stopped this: links/);
+    await a.call('ch_send', { cid: gen.id, text: 'mods can https://example.com' }); step('turns auto-mod, moderators skip it');
+    await b.call('ch_send', { cid: gen.id, text: '/socials yo' });
+    const soc = await b.next(e => e.ev === 'ch_msg' && e.msg.from === 'turns' && e.msg.cmd && e.msg.cmd.name === 'socials'); assert(/args: yo/.test(soc.msg.text)); step('turns custom commands');
+    await assert.rejects(a.call('bot_config', { id: server.id, u: 'turns', cfg: { commands: [{ name: 'purge', reply: 'x' }] } }), /already/);
+    const { role: fan } = await a.call('role_save', { id: server.id, name: 'fans', perms: ['send_messages'] });
+    await assert.rejects(a.call('bot_rr_post', { id: server.id, cid: gen.id, text: 'pick', pairs: [{ emoji: '⭐', role: role.id }] }), /moderator powers/);
+    const rp = await a.call('bot_rr_post', { id: server.id, cid: gen.id, text: 'pick a role', pairs: [{ emoji: '⭐', role: fan.id }] });
+    await b.call('msg_react', { conv: 'ch:' + gen.id, id: rp.mid, emoji: '⭐', on: true }); await sleep(150);
+    let sv2 = (await b.call('sync')).servers.find(x => x.id === server.id); assert(sv2.members.find(m => m.u === 'bob').roles.includes(fan.id));
+    await b.call('msg_react', { conv: 'ch:' + gen.id, id: rp.mid, emoji: '⭐', on: false }); await sleep(150);
+    sv2 = (await b.call('sync')).servers.find(x => x.id === server.id); assert(!sv2.members.find(m => m.u === 'bob').roles.includes(fan.id)); step('reaction roles give and take a role');
+    await b.call('ch_send', { cid: gen.id, text: 'chatting for xp' });
+    await b.call('ch_send', { cid: gen.id, text: '/rank' }); const rk = await b.next(e => e.ev === 'ch_msg' && e.msg.from === 'sprout' && e.msg.cmd);
+    assert(/level 0 with (1[5-9]|2[0-5]) xp/.test(rk.msg.text)); step('sprout xp and /rank');
+    await b.call('ch_send', { cid: gen.id, text: '/purge 3' }); const pg = await b.next(e => e.ev === 'ch_msg' && e.msg.from === 'turns' && e.msg.eph); assert(/permission/.test(pg.msg.text)); step('commands check your permissions');
+    await b.call('ch_send', { cid: gen.id, text: '/notacommand hello' }); await b.next(e => e.ev === 'ch_msg' && e.msg.text === '/notacommand hello'); step('unknown commands are sent as normal messages');
+    // people's own bots
+    const mk = await b.call('bot_create', { username: 'bobsbot', name: 'bob bot' });
+    await assert.rejects(b.call('bot_create', { username: 'sprout2' }), /taken/);
+    await b.call('bot_update', { u: 'bobsbot', desc: 'a bot that says hello to everyone', commands: [{ name: 'hello', desc: 'say hi', reply: 'hello {user}!' }, { name: 'dice', reply: '{random:1|2|3}' }], triggers: [{ word: 'pizza', reply: 'did someone say pizza?' }], manual: { intro: 'hi', sections: [{ title: 'use', text: 'type /hello' }] } });
+    await assert.rejects(b.call('bot_update', { u: 'bobsbot', listed: true }), /picture|day old/); step('own bots need to meet the rules for discover');
+    await assert.rejects(a.call('bot_update', { u: 'bobsbot', name: 'mine now' }), /not your bot/);
+    await assert.rejects(a.call('bot_add', { id: server.id, u: 'bobsbot' }), /isn't available/);
+    await b.call('dm_send', { to: 'bobsbot', text: '/hello' }); const hb = await b.next(e => e.ev === 'dm' && e.with === 'bobsbot' && e.msg.cmd); assert.strictEqual(hb.msg.text, 'hello bob!'); step('your own bot answers its commands');
+    await b.call('dm_send', { to: 'bobsbot', text: 'i love pizza' }); await b.next(e => e.ev === 'dm' && e.with === 'bobsbot' && e.msg.text === 'did someone say pizza?'); step('keyword replies');
+    await b.call('bot_delete', { u: 'bobsbot' }); await assert.rejects(b.call('bot_info', { u: 'bobsbot' }), /no bot/); step('delete your own bot');
+    await a.call('bot_remove', { id: server.id, u: 'sprout' });
+    assert(!(await a.call('sync')).servers.find(x => x.id === server.id).members.some(m => m.u === 'sprout')); step('remove a bot from a server');
     // login, lockout, recovery
     const c = client(); await c.open();
     await assert.rejects(c.call('login', { username: 'alice', key: 'wrong-key-wrong-key-wrong' }), /match/);

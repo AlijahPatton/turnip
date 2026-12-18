@@ -16,8 +16,8 @@ android {
         applicationId = "app.turnip"
         minSdk = 23
         targetSdk = 34
-        versionCode = 9
-        versionName = "0.7.0"
+        versionCode = 10
+        versionName = "0.8.0"
         // The GitHub build sets TURNIP_SERVER to the Cloudflare address so the app connects on its own.
         // It's stored scrambled so it doesn't show up as plain text in the APK. That only stops a quick
         // look: anything inside an app can be dug out, so the server itself checks every request.

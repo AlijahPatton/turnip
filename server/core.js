@@ -7,7 +7,7 @@
 const crypto = require('node:crypto');
 const { Buffer } = require('node:buffer');
 
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 // turnip's own sticker packs ship inside the app; ids look like "t:pack/name".
 const BUILTIN_STICKERS = new Set(require('./builtin-stickers.json'));
 const RTC_KINDS = ['ring', 'accept', 'decline', 'busy', 'end', 'offer', 'answer', 'ice', 'media'];
@@ -26,7 +26,7 @@ const CONV_CAP = 500;
 const BOT = 'turnip';
 const OWNER = 'alijahpatton';    // the app's owner account
 // Names nobody can sign up with. The owner's name can never be signed up again either.
-const RESERVED = new Set([BOT, 'admin', 'administrator', 'turnip.app', 'turnip_app', 'turnipapp', 'official', 'staff', 'support', 'moderator', 'mod', 'system',
+const RESERVED = new Set([BOT, 'turns', 'sprout', 'radish', 'admin', 'administrator', 'turnip.app', 'turnip_app', 'turnipapp', 'official', 'staff', 'support', 'moderator', 'mod', 'system',
   'everyone', 'here', 'owner', 'root', 'null', 'undefined', '__proto__', 'constructor', 'prototype', 'hasownproperty']);
 const DAY = 86400000;
 const PUBLIC_RULES = { members: 5, ageDays: 7, descLen: 10 };
@@ -102,18 +102,18 @@ function dropAsset(id) { if (id) store.remove('asset:' + id); }
 
 function isOnline(name) {
   const u = users.get(name); if (!u) return false;
-  if (name === BOT) return true;
+  if (isBot(name)) return true;
   return (sockets.get(name)?.size || 0) > 0 && u.status !== 'invisible';
 }
 function shownStatus(name) {
-  if (name === BOT) return 'online';
+  if (isBot(name)) return 'online';
   const u = users.get(name); if (!u || !isOnline(name)) return 'offline';
   return u.status || 'online';
 }
 function badgesOf(u) {
   const b = [];
   if (u.u === OWNER) b.push('owner');
-  if (u.u === BOT) b.push('bot');
+  if (isBot(u.u)) b.push(botOf(u.u)?.official ? 'bot' : 'app');
   for (const x of u.badges || []) if (GRANTABLE_BADGES.includes(x)) b.push(x);
   if (u.created && u.created < Date.UTC(2027, 0, 1)) b.push('early');
   return b;
@@ -123,7 +123,7 @@ function pub(name) {
   if (!u) return { u: name, name: name, deleted: true, status: 'offline', badges: [] };
   return { u: u.u, name: u.name, bio: u.bio || '', pronouns: u.pronouns || '', color: u.color || '#9CA3AF', avatar: u.avatar || null,
     banner: u.banner || null, theme: u.theme || null, pattern: u.pattern || 'plain', anim: !!u.anim,
-    status: shownStatus(name), bot: name === BOT, since: u.created, badges: badgesOf(u), suspended: !!u.suspended };
+    status: shownStatus(name), bot: isBot(name), official: !!botOf(name)?.official, since: u.created, badges: badgesOf(u), suspended: !!u.suspended };
 }
 function send(c, obj) { try { c.send(JSON.stringify(obj)); } catch (_) {} }
 function emit(name, obj) { const set = sockets.get(name); if (set) for (const c of set) send(c, obj); }
@@ -157,7 +157,7 @@ function audit(s, by, what) { s.audit = [{ ts: now(), by, what: clip(what, 160) 
 // What keeps a server off explore. Checked again every time explore is listed.
 function publicProblems(s) {
   const out = [];
-  if (s.members.length < PUBLIC_RULES.members) out.push('needs at least ' + PUBLIC_RULES.members + ' members');
+  if (humans(s).length < PUBLIC_RULES.members) out.push('needs at least ' + PUBLIC_RULES.members + ' members');
   if (now() - (s.created || now()) < PUBLIC_RULES.ageDays * DAY) out.push('must be at least a week old');
   if (s.nsfw || s.channels.some(c => c.nsfw)) out.push('can\'t be marked NSFW or have NSFW channels');
   if ((s.desc || '').trim().length < PUBLIC_RULES.descLen) out.push('needs a description');
@@ -182,6 +182,8 @@ function serverPub(s, viewer) {
     emojis: (s.emojis || []).map(e => ({ id: e.id, name: e.name })), stickers: (s.stickers || []).map(e => ({ id: e.id, name: e.name })),
     bans: mod ? (s.banned || []) : undefined, audit: perms.includes('view_audit') ? (s.audit || []).slice(0, 60) : undefined,
     perms, publicProblems: perms.includes('manage_server') ? publicProblems(s) : undefined,
+    bots: Object.entries(s.bots || {}).map(([n, b]) => ({ u: n, kind: kindOf(n), perms: b.perms, by: b.by, cfg: perms.includes('manage_server') ? (b.cfg || {}) : undefined })),
+    xpOn: !!botIn(s, 'sprout'),
     voice: Object.fromEntries(s.channels.filter(c => c.kind === 'voice').map(c => [c.id, [...(voice.get(c.id) || [])]])) };
 }
 function serverOfChannel(cid) { for (const s of servers.values()) if (s.channels.some(c => c.id === cid)) return s; return null; }
@@ -354,7 +356,7 @@ H.signup = (c, p) => {
   if (!goodKey(p.key)) fail('bad key');
   const salt = rid(12);
   const u = { u: n, name: clip(p.displayName, 32).trim() || n, bio: '', color: '#9CA3AF', avatar: null, created: now(),
-    keySalt: salt, keyHash: hashSecret(p.key, salt), rel: { [BOT]: 'friend' }, status: 'online', privacy: { requests: 'everyone', dms: 'friends' }, blocked: [] };
+    keySalt: salt, keyHash: hashSecret(p.key, salt), rel: { [BOT]: 'friend' }, status: 'online', privacy: { requests: 'everyone', dms: 'friends' }, blocked: [], apps: [BOT] };
   users.set(n, u); saveUser(u); allow(ipKey(c) + ':signup', 5, 3600000);
   addMessage(dmId(n, BOT), { id: rid(), from: BOT, text: 'welcome to turnip, ' + u.name + '! i\'m your first friend. say hi!', ts: now() });
   return { token: newSession(c, n), me: H.me(c) };
@@ -363,7 +365,7 @@ H.login = (c, p) => {
   limit(ipKey(c) + ':login', 30, 600000);
   const n = str(p.username, 40).toLowerCase(); const u = users.get(n);
   const bump = lockCheck('login:' + n, 5, 30000);
-  if (!u || n === BOT || !checkSecret(str(p.key, 200), u.keySalt, u.keyHash)) { bump(); fail('that username and key don\'t match'); }
+  if (!u || isBot(n) || !checkSecret(str(p.key, 200), u.keySalt, u.keyHash)) { bump(); fail('that username and key don\'t match'); }
   if (u.suspended) fail('this account is suspended');
   limits.delete('lock:login:' + n);
   return { token: newSession(c, n), me: H.me(c) };
@@ -393,7 +395,7 @@ H.recover = (c, p) => {
   saveUser(u); return { token: newSession(c, n), me: H.me(c) };
 };
 H.me = authed((c, p, u) => ({ ...pub(u.u), statusPref: u.status || 'online', hasQuestion: !!u.q, question: u.q || null,
-  privacy: u.privacy || {}, blocked: u.blocked || [], isOwner: isOwner(u.u) }));
+  privacy: u.privacy || {}, blocked: u.blocked || [], isOwner: isOwner(u.u), apps: u.apps || [] }));
 H.set_question = authed((c, p, u) => {
   const q = clip(p.question, 120).trim(), a = normAnswer(p.answer);
   if (!q || a.length < 2) fail('pick a question and give an answer');
@@ -424,6 +426,7 @@ function removeUser(name) {
   leaveVoice(name);
   for (const t of u.sessions || []) sessions.delete(t);
   dropAsset(u.banner);
+  for (const b of [...bots.values()]) if (!b.official && b.owner === name) removeBot(b.u);
   users.delete(name); store.remove('user:' + name);
   for (const id of [...convs.keys()]) if (id.startsWith('dm:') && id.slice(3).split('|').includes(name)) dropConv(id);
 }
@@ -504,7 +507,7 @@ H.friend_request = authed((c, p, u) => {
 H.friend_accept = authed((c, p, u) => { const n = str(p.username, 40); if (!has(u.rel, n) || u.rel[n] !== 'in' || !users.has(n)) fail('no request from them'); setRel(u.u, n, 'friend'); setRel(n, u.u, 'friend'); return {}; });
 H.friend_remove = authed((c, p, u) => { const n = str(p.username, 40); if (!has(u.rel, n)) return {}; setRel(u.u, n, null); if (users.has(n)) setRel(n, u.u, null); return {}; });
 H.block = authed((c, p, u) => {
-  const n = str(p.username, 40); if (!users.has(n) || n === u.u || n === BOT) fail('can\'t block that');
+  const n = str(p.username, 40); if (!users.has(n) || n === u.u || botOf(n)?.official) fail('can\'t block that');
   u.blocked = [...new Set([...(u.blocked || []), n])].slice(-500); saveUser(u);
   if (has(u.rel, n)) { setRel(u.u, n, null); setRel(n, u.u, null); }
   return { blocked: u.blocked };
@@ -534,10 +537,14 @@ function dmCheck(u, o, what) {
 H.dm_send = authed((c, p, u) => {
   msgLimit(u);
   const to = str(p.to, 40); const o = users.get(to); if (!o || o.suspended || to === u.u) fail('no such user');
-  dmCheck(u, o, 'message');
-  const m = addMessage(dmId(u.u, to), makeMsg(u.u, p, null, dmId(u.u, to)));
+  const toBot = isBot(to);
+  if (toBot) { if (!(u.apps || []).includes(to)) fail('authorize ' + o.name + ' first. find it in explore > bots'); }
+  else dmCheck(u, o, 'message');
+  const conv = dmId(u.u, to); const text = clip(p.text, MAX_TEXT).trim();
+  if (text.startsWith('/') && !p.img && !p.att && !p.sticker && !p.poll && runCommand(u, conv, null, null, text)) return { cmd: true };
+  const m = addMessage(conv, makeMsg(u.u, p, null, conv));
   emit(u.u, { ev: 'dm', with: to, msg: m }); emit(to, { ev: 'dm', with: u.u, msg: m });
-  if (to === BOT) botReply(u.u, m.text);
+  if (toBot && m.text) botDm(u, to, m.text);
   return { msg: m };
 });
 async function page(arr, before, n = 50) {
@@ -555,7 +562,7 @@ H.msg_delete = authed((c, p, u) => {
   const arr = convs.get(id) || []; const i = arr.findIndex(m => m.id === mid); if (i < 0) return {};
   const mine = arr[i].from === u.u;
   if (!mine && !(s && can(s, u.u, 'manage_messages')) && !isOwner(u.u)) fail('you can only delete your own messages');
-  if (!mine && s) { audit(s, u.u, 'deleted a message from @' + arr[i].from); saveServer(s); }
+  if (!mine && s) { audit(s, u.u, 'deleted a message from @' + arr[i].from); saveServer(s); turnsLog(s, '@' + u.u + ' deleted a message from @' + arr[i].from + '.'); }
   dropImg(arr[i]); arr.splice(i, 1); saveConv(id); const ev = { ev: 'msg_deleted', conv: id, id: mid };
   if (s) emitMany(s.members, ev); else emitMany(id.slice(3).split('|'), ev); return {};
 });
@@ -604,6 +611,7 @@ H.msg_react = authed((c, p, u) => {
     r[e] = [...list, u.u].slice(-500);
   } else if (!on) { const left = list.filter(x => x !== u.u); if (left.length) r[e] = left; else delete r[e]; }
   if (Object.keys(r).length) m.reacts = r; else delete m.reacts;
+  if (s) onReact(s, id, m, u.u, e, on);
   saveConv(id); emitMany(convMembers(id, s), { ev: 'msg_reacts', conv: id, id: m.id, reacts: m.reacts || {} }); return {};
 });
 H.msg_pin = authed((c, p, u) => {
@@ -654,12 +662,14 @@ H.device_key = authed((c, p, u) => {
   const pubKey = str(p.pub, 200);
   if (!B64_RE.test(pubKey) || pubKey.length < 80) fail('bad key');
   const id = sha('dk|' + pubKey).slice(0, 12);
+  const isNew = !(u.dkeys || []).some(k => k.id === id);
   u.dkeys = [...(u.dkeys || []).filter(k => k.id !== id), { id, pub: pubKey, ts: now() }].slice(-5); saveUser(u);
+  if (isNew) askToShareFor(u.u);
   return { id };
 });
 function chatDevices(id, s) {
   const out = [];
-  for (const n of convMembers(id, s)) { const x = users.get(n); if (x && n !== BOT) for (const k of x.dkeys || []) out.push({ u: n, id: k.id, pub: k.pub }); }
+  for (const n of convMembers(id, s)) { const x = users.get(n); if (x && !x.bot && n !== BOT) for (const k of x.dkeys || []) out.push({ u: n, id: k.id, pub: k.pub }); }
   return out;
 }
 H.chat_keys = authed((c, p) => {
@@ -700,7 +710,7 @@ H.att_begin = authed((c, p, u) => {
   if (u.attDay.b + size > ATT_DAILY) fail('you\'ve sent 200 MB of files today, try again tomorrow');
   if (!tidyAtts(size)) fail('turnip\'s storage is full right now, try again later');
   u.attDay.b += size; saveUser(u);
-  const a = { id: rid(), by: u.u, conv: id, kind, size, n, got: '0'.repeat(n), recv: 0, done: false, ts: now(), used: null };
+  const a = { id: rid(), by: u.u, conv: id, kind, size, n, got: '0'.repeat(n), recv: 0, done: false, ts: now(), used: null, kids: Object.keys(keys) };
   atts.set(a.id, a); saveAtt(a);
   store.save('attk:' + a.id, () => ({ eph, keys, meta: metaBox }));
   return { id: a.id, chunk: ATT_CHUNK };
@@ -730,8 +740,9 @@ function attFor(c, idIn) {
 }
 H.att_info = authed(async (c, p, u) => {
   const a = attFor(c, p.id); const k = await store.get('attk:' + a.id).catch(() => null); if (!k) fail('this has expired');
-  const mine = {}; for (const d of u.dkeys || []) if (has(k.keys, d.id)) mine[d.id] = k.keys[d.id];
-  return { id: a.id, kind: a.kind, size: a.size, n: a.n, eph: k.eph, keys: mine, meta: k.meta };
+  const mine = {}, ephs = {};
+  for (const d of u.dkeys || []) if (has(k.keys, d.id)) { mine[d.id] = k.keys[d.id]; if (k.ephs && has(k.ephs, d.id)) ephs[d.id] = k.ephs[d.id]; }
+  return { id: a.id, kind: a.kind, size: a.size, n: a.n, eph: k.eph, ephs, keys: mine, meta: k.meta };
 });
 H.att_list = authed((c, p) => {
   const { id } = findConvFor(c, str(p.conv, 80));
@@ -742,6 +753,62 @@ H.att_get = authed(async (c, p) => {
   const data = await store.get('attc:' + a.id + ':' + i).catch(() => null); if (typeof data !== 'string') fail('this has expired');
   return { i, data };
 });
+
+// Handing keys to people who joined later and to new phones. A phone that can already open an attachment
+// seals its key again for the devices that can't, so the server still never holds an unlocked key.
+async function attKids(a) {
+  if (Array.isArray(a.kids)) return a.kids;
+  const k = await store.get('attk:' + a.id).catch(() => null);
+  a.kids = k && k.keys ? Object.keys(k.keys) : []; saveAtt(a); return a.kids;
+}
+function convsOf(name) {
+  const out = new Map();
+  for (const id of convs.keys()) if (id.startsWith('dm:') && id.slice(3).split('|').includes(name)) out.set(id, null);
+  for (const s of memberServers(name)) for (const ch of s.channels) if (ch.kind === 'text') out.set('ch:' + ch.id, s);
+  return out;
+}
+H.att_needs = authed(async (c, p, u) => {
+  limit('user:' + u.u + ':attneeds', 30, 60000, 'slow down a little');
+  const mine = new Set((u.dkeys || []).map(k => k.id)); if (!mine.size) return { items: [] };
+  const my = convsOf(u.u); const items = []; const devs = new Map();
+  for (const a of atts.values()) {
+    if (items.length >= 20) break;
+    if (!a.done || !a.used || !my.has(a.conv)) continue;
+    const kids = await attKids(a); if (!kids.some(k => mine.has(k))) continue;
+    if (!devs.has(a.conv)) devs.set(a.conv, chatDevices(a.conv, my.get(a.conv)));
+    const room = ATT_KEYS - kids.length; if (room <= 0) continue;
+    const need = devs.get(a.conv).filter(d => !kids.includes(d.id)).slice(0, Math.min(room, 50));
+    if (need.length) items.push({ id: a.id, need });
+  }
+  return { items };
+});
+H.att_share = authed(async (c, p, u) => {
+  limit('user:' + u.u + ':attshare', 120, 60000, 'slow down a little');
+  const a = attFor(c, p.id); const kids = await attKids(a);
+  const mine = (u.dkeys || []).map(k => k.id); if (!kids.some(k => mine.includes(k))) fail('this phone can\'t open that');
+  const eph = str(p.eph, 200); if (!B64_RE.test(eph) || eph.length < 80) fail('bad key');
+  if (!p.keys || typeof p.keys !== 'object' || Array.isArray(p.keys)) fail('bad key');
+  const { s } = findConvFor(c, a.conv); const allowed = new Map(chatDevices(a.conv, s).map(d => [d.id, d.u]));
+  const k = await store.get('attk:' + a.id).catch(() => null); if (!k) fail('this has expired');
+  k.ephs = k.ephs || {}; const added = new Set();
+  for (const [kid, w] of Object.entries(p.keys)) {
+    if (kids.length >= ATT_KEYS) break;
+    if (!allowed.has(kid) || kids.includes(kid) || typeof w !== 'string' || w.length > 120 || !B64_RE.test(w)) continue;
+    k.keys[kid] = w; k.ephs[kid] = eph; kids.push(kid); added.add(allowed.get(kid));
+  }
+  if (added.size) { store.save('attk:' + a.id, () => k); a.kids = kids; saveAtt(a); for (const n of added) emit(n, { ev: 'att_shared', id: a.id }); }
+  return { added: added.size };
+});
+// Tells the people who can open a chat's attachments that someone new needs keys. At most once a minute per chat.
+const askedShare = new Map();
+function askToShare(conv, s, except) {
+  if (![...atts.values()].some(a => a.conv === conv && a.used)) return;
+  const t = now(); if ((askedShare.get(conv) || 0) > t - 60000) return;
+  if (askedShare.size > 5000) askedShare.clear();
+  askedShare.set(conv, t);
+  emitMany(convMembers(conv, s).filter(n => n !== except), { ev: 'att_share' });
+}
+function askToShareFor(name) { for (const [conv, s] of convsOf(name)) askToShare(conv, s, name); }
 
 // reports go to the turnip owner, who can act on them from the owner page
 H.report = authed((c, p, u) => {
@@ -754,7 +821,7 @@ H.report = authed((c, p, u) => {
     target = { conv: id, id: m.id, sid: s ? s.id : null };
     snap = { from: m.from, text: clip(m.text || '', 600), ts: m.ts, sticker: m.sticker ? m.sticker.name : null, img: !!(m.img || m.hasImg), att: m.att ? m.att.kind : null, poll: m.poll ? m.poll.q : null, server: s ? s.name : null };
   } else if (kind === 'user') {
-    const n = str(p.u, 40).toLowerCase(); const x = users.get(n); if (!x || n === u.u || n === BOT) fail('you can\'t report that account');
+    const n = str(p.u, 40).toLowerCase(); const x = users.get(n); if (!x || n === u.u || botOf(n)?.official) fail('you can\'t report that account');
     target = { u: n }; snap = { name: x.name, bio: clip(x.bio || '', 200), pronouns: x.pronouns || '' };
   } else if (kind === 'server') {
     const s = servers.get(str(p.sid, 20)); if (!s || !(s.members.includes(u.u) || s.isPublic)) fail('no such server');
@@ -821,17 +888,18 @@ H.server_join = authed((c, p, u) => {
   if (!s) fail('that invite doesn\'t work');
   if (s.members.includes(u.u)) return { server: serverPub(s, u.u) };
   if ((s.banned || []).includes(u.u)) fail('you can\'t join this server');
-  if (s.members.length >= 500) fail('that server is full');
+  if (humans(s).length >= 500) fail('that server is full');
   if (memberServers(u.u).length >= 100) fail('you\'re in too many servers');
   s.members.push(u.u); if (used) used.uses = (used.uses || 0) + 1; saveServer(s);
   const text = s.channels.find(x => x.kind === 'text');
   if (text) addMessage('ch:' + text.id, { id: rid(), from: BOT, text: u.name + ' joined the server. say hi!', ts: now(), sys: true });
+  onJoin(s, u.u);
   pushServer(s); return { server: serverPub(s, u.u), welcome: s.welcome && s.welcome.on ? s.welcome : null };
 });
 H.server_leave = authed((c, p, u) => {
   const s = need(c, p.id); if (s.owner === u.u) fail('you own this server. delete it or give it to someone first');
   s.members = s.members.filter(m => m !== u.u); if (has(s.memberRoles, u.u)) delete s.memberRoles[u.u];
-  saveServer(s); leaveVoiceIn(u.u, s); emit(u.u, { ev: 'server_removed', id: s.id }); pushServer(s); return {};
+  saveServer(s); leaveVoiceIn(u.u, s); emit(u.u, { ev: 'server_removed', id: s.id }); onLeave(s, u.u, 'left'); pushServer(s); return {};
 });
 H.server_update = authed((c, p, u) => {
   limit('user:' + u.u + ':srvupd', 60, 60000);
@@ -912,9 +980,10 @@ H.member_kick = authed((c, p, u) => {
   if (!s.members.includes(n) && !p.ban) fail('they\'re not in this server');
   if (!canActOn(s, u.u, n)) fail('you can\'t do that to someone with an equal or higher role');
   s.members = s.members.filter(m => m !== n); if (has(s.memberRoles, n)) delete s.memberRoles[n];
-  if (p.ban) s.banned = [...new Set([...(s.banned || []), n])].slice(-1000);
+  if (p.ban && !isBot(n)) s.banned = [...new Set([...(s.banned || []), n])].slice(-1000);
+  if (s.bots && has(s.bots, n)) delete s.bots[n];
   audit(s, u.u, (p.ban ? 'banned @' : 'kicked @') + n + (p.reason ? ': ' + clip(p.reason, 80) : ''));
-  saveServer(s); leaveVoiceIn(n, s); emit(n, { ev: 'server_removed', id: s.id }); pushServer(s); return {};
+  saveServer(s); leaveVoiceIn(n, s); emit(n, { ev: 'server_removed', id: s.id }); if (!isBot(n)) onLeave(s, n, p.ban ? 'ban' : 'kick'); pushServer(s); return {};
 });
 H.member_unban = authed((c, p, u) => {
   const s = need(c, p.id, 'ban'); const n = str(p.u, 40);
@@ -1027,7 +1096,7 @@ H.channel_delete = authed((c, p, u) => {
   audit(s, u.u, 'deleted channel ' + ch.name); saveServer(s); pushServer(s); return {};
 });
 H.explore = authed((c) => ({ rules: PUBLIC_RULES, servers: [...servers.values()].filter(s => s.isPublic && publicProblems(s).length === 0).sort((a, b) => b.members.length - a.members.length).slice(0, 50)
-  .map(s => ({ id: s.id, name: s.name, desc: s.desc || '', color: s.color, icon: s.icon || null, banner: s.banner || null, theme: s.theme || null, pattern: s.pattern || 'stripes', count: s.members.length, joined: s.members.includes(c.user) })) }));
+  .map(s => ({ id: s.id, name: s.name, desc: s.desc || '', color: s.color, icon: s.icon || null, banner: s.banner || null, theme: s.theme || null, pattern: s.pattern || 'stripes', count: humans(s).length, joined: s.members.includes(c.user) })) }));
 H.ch_send = authed((c, p, u) => {
   msgLimit(u);
   const cid = str(p.cid, 20); const s = serverOfChannel(cid); if (!s || !s.members.includes(u.u)) fail('you\'re not in that server');
@@ -1046,16 +1115,612 @@ H.ch_send = authed((c, p, u) => {
     if (wait > 0) fail('slow mode is on, wait ' + Math.ceil(wait / 1000) + 's');
     slow.set(k, now()); if (slow.size > 20000) slow.clear();
   }
+  const text = clip(p.text, MAX_TEXT).trim();
+  if (text.startsWith('/') && !p.img && !p.att && !p.sticker && !p.poll && runCommand(u, 'ch:' + ch.id, s, ch, text)) return { cmd: true };
+  automod(s, ch, u, text);
   const m = addMessage('ch:' + ch.id, makeMsg(u.u, p, s, 'ch:' + ch.id));
-  emitMany(s.members, { ev: 'ch_msg', sid: s.id, cid: ch.id, msg: m }); return { msg: m };
+  emitMany(s.members, { ev: 'ch_msg', sid: s.id, cid: ch.id, msg: m });
+  afterChannelMessage(s, ch, u, m);
+  return { msg: m };
 });
 H.ch_history = authed((c, p) => {
   const cid = str(p.cid, 20); const s = serverOfChannel(cid); if (!s || !s.members.includes(c.user)) fail('you\'re not in that server');
   return page(convs.get('ch:' + cid) || [], str(p.before, 20));
 });
 
+// ---------- bots and apps ----------
+// Bots are accounts that run inside turnip. Four are official: turnip (the helper), turns (server tools),
+// sprout (levels) and radish (fun). Anyone can build their own with commands, keyword replies and a manual.
+// A bot does nothing for you until you authorize it, and nothing in a server until someone with
+// manage server adds it and picks what it may do.
+const BOT_PERMS = ['send_messages', 'read_messages', 'manage_messages', 'manage_roles', 'manage_channels'];
+const SAFE_ROLE = new Set(DEFAULT_PERMS);     // roles a bot may hand out: no moderator powers
+const CMD_RE = /^[a-z0-9_-]{1,32}$/;
+const BOT_RULES = { descLen: 20, commands: 2, ageHours: 24 };
+const MY_BOTS = 5;
+const bots = new Map();      // bot username -> bot record
+const OFFICIAL = {};         // kind -> username
+const xpLast = new Map();    // `${sid}|${user}` -> last time they earned xp
+const spamSeen = new Map();  // `${sid}|${user}` -> recent messages, for turns' spam filter
+const trigLast = new Map();  // `${bot}|${conv}` -> last keyword reply
+
+const isBot = n => n === BOT || !!users.get(n)?.bot;
+const botOf = n => bots.get(n) || null;
+const kindOf = n => botOf(n)?.kind || (n === BOT ? 'helper' : null);
+const humans = s => s.members.filter(m => !isBot(m));
+const granted = (s, b) => (s.bots && has(s.bots, b)) ? s.bots[b].perms : [];
+const botCan = (s, b, perm) => granted(s, b).includes(perm);
+const botIn = (s, kind) => { const n = OFFICIAL[kind]; return n && s.bots && has(s.bots, n) ? n : null; };
+const cfgOf = (s, n) => (s.bots && has(s.bots, n)) ? (s.bots[n].cfg = s.bots[n].cfg || {}) : {};
+function saveBot(b) { store.save('bot:' + b.u, () => bots.get(b.u)); }
+
+// What each official bot can do. args is the hint shown in the app; perm is what the person using it needs.
+const OFFICIAL_DEFS = {
+  helper: { name: 'turnip', color: '#8B5CF6', desc: 'the official turnip helper. tips, help with every command, and manuals for your bots.', perms: [],
+    commands: [
+      { name: 'help', desc: 'list every command you can use here' },
+      { name: 'manual-setup', desc: 'get a bot\'s manual back as a PDF', args: '[bot]' },
+      { name: 'tip', desc: 'a random turnip tip' },
+      { name: 'about', desc: 'what turnip is' },
+    ] },
+  turns: { name: 'turns', color: '#F2C400', desc: 'everything for running a server, free: reaction roles, welcome and goodbye messages, auto roles, auto-mod, logs and your own commands.', perms: BOT_PERMS.slice(),
+    commands: [
+      { name: 'purge', desc: 'delete the last messages in this channel', args: '<1-50>', perm: 'manage_messages' },
+      { name: 'slowmode', desc: 'set slow mode for this channel', args: '<seconds>', perm: 'manage_channels' },
+      { name: 'lock', desc: 'only moderators can post here', perm: 'manage_channels' },
+      { name: 'unlock', desc: 'everyone can post here again', perm: 'manage_channels' },
+      { name: 'say', desc: 'turns posts your message', args: '<text>', perm: 'manage_messages' },
+      { name: 'welcome-test', desc: 'see your welcome message', perm: 'manage_server' },
+      { name: 'turns', desc: 'what turns is set to do in this server' },
+    ] },
+  sprout: { name: 'sprout', color: '#22C55E', desc: 'levels for your server. people earn xp by chatting, level up, and can unlock roles.', perms: ['send_messages', 'read_messages', 'manage_roles'],
+    commands: [
+      { name: 'rank', desc: 'your level and xp, or someone else\'s', args: '[@user]' },
+      { name: 'leaderboard', desc: 'the top 10 in this server' },
+      { name: 'levels', desc: 'which roles you unlock at which level' },
+      { name: 'xp-reset', desc: 'set someone\'s xp back to 0', args: '<@user>', perm: 'manage_server' },
+    ] },
+  radish: { name: 'radish', color: '#EC4899', desc: 'quick games and fun: dice, coin flips, the magic 8 ball, rock paper scissors and more.', perms: ['send_messages'],
+    commands: [
+      { name: 'roll', desc: 'roll dice, like 20 or 2d6', args: '[dice]' },
+      { name: 'flip', desc: 'flip a coin' },
+      { name: '8ball', desc: 'ask the magic 8 ball', args: '<question>' },
+      { name: 'choose', desc: 'pick one for you', args: '<a, b, c>' },
+      { name: 'rps', desc: 'rock paper scissors', args: '<rock|paper|scissors>' },
+      { name: 'rate', desc: 'rate anything out of 10', args: '<thing>' },
+      { name: 'ship', desc: 'how well two things go together', args: '<a> and <b>' },
+      { name: 'number', desc: 'a random number', args: '[min] [max]' },
+    ] },
+};
+const MANUALS = {
+  helper: { intro: 'turnip is the friendly helper that lives in the app. it\'s your first friend, it answers in your DMs, and it keeps the manuals for every bot.',
+    sections: [
+      ['getting started', 'turnip is already authorized on every new account, so you can DM it right away. say hi, ask for help, or type / to see commands.'],
+      ['manuals', 'every bot comes with a PDF manual like this one. when you authorize a bot, or add one to a server, its manual arrives in your DMs. tap download to save it.\n\nif you lost a manual or deleted it, type /manual-setup in any chat. in a server you\'ll get the manuals for every bot there. add a name to get just one, like /manual-setup turns.'],
+      ['authorized apps', 'bots can only talk to you after you authorize them. see and remove them in settings > authorized apps.'],
+    ] },
+  turns: { intro: 'turns runs your server for you. it\'s free, and everything is set up from server settings > bots > turns.',
+    sections: [
+      ['adding turns', 'open discover > bots, pick turns, and tap add to a server. you need manage server there. turns asks to send messages, read messages, manage messages, manage roles and manage channels. you can untick any of them, but the features that need it will stop working.'],
+      ['welcome and goodbye messages', 'turn them on in the turns settings, pick a channel and write the message. you can use {user} for their name, {mention} for an @mention, {server} for the server name and {members} for how many people are in it. /welcome-test shows how it looks.'],
+      ['auto roles', 'pick roles that everyone gets when they join. turns needs manage roles. it only hands out roles without moderator powers, so nobody gets kick, ban or admin by accident.'],
+      ['reaction roles', 'in the turns settings tap new reaction role message. pick a channel, write the message, and pair emojis with roles. turns posts it and adds the reactions. people react to get a role and take the reaction back to lose it.'],
+      ['auto-mod', 'turns can stop links, invites, messages in ALL CAPS, messages with too many @mentions, and the same message sent over and over. moderators are never stopped. blocked messages show the person why.'],
+      ['logs', 'pick a log channel and turns writes down joins, leaves, kicks, bans, deleted messages and auto-mod blocks there.'],
+      ['your own commands', 'make up to 30 commands of your own, like /rules or /socials, each with the reply turns should give. the same {user} style words work here, plus {args} for whatever was typed after the command.'],
+    ] },
+  sprout: { intro: 'sprout gives your server levels. people earn xp for chatting and level up over time.',
+    sections: [
+      ['earning xp', 'each message earns 15 to 25 xp, at most once a minute, so spamming doesn\'t help. you can turn xp off in some channels from the sprout settings.'],
+      ['levels', 'level 1 takes 100 xp, and each level after takes a little more. /rank shows your level and how close you are to the next one. /leaderboard shows the top 10.'],
+      ['level up messages', 'sprout says when someone levels up, in the same channel, in a channel you pick, or not at all. write your own message with {user}, {mention} and {level}.'],
+      ['role rewards', 'give a role at a level, like regulars at level 5. sprout needs manage roles, and it only gives roles without moderator powers.'],
+    ] },
+  radish: { intro: 'radish is for fun. it only needs to send messages, so it\'s safe to add anywhere.',
+    sections: [
+      ['dice and numbers', '/roll on its own rolls a 6 sided die. /roll 20 rolls a 20 sided one, and /roll 2d6 rolls two 6 sided dice and adds them up. /number gives a random number, from 1 to 100 or between two numbers you pick.'],
+      ['choices', '/flip flips a coin. /choose pizza, tacos, sushi picks one for you. /8ball answers yes or no questions, mysteriously.'],
+      ['games', '/rps rock plays rock paper scissors against radish. /rate pineapple pizza gives it a score out of 10, and /ship cats and dogs says how well two things go together. the same question always gets the same answer.'],
+    ] },
+};
+const TIPS = BOT_LINES.slice(1).concat(['type / in any chat to see the commands you can use there.', 'bots can do more in servers. find them in explore > bots.']);
+
+function ensureBots() {
+  const make = (kind, want) => {
+    let n = want; const ex = users.get(n);
+    if (ex && !ex.bot && n !== BOT) n = want + '.bot';
+    const d = OFFICIAL_DEFS[kind];
+    if (!users.has(n)) { users.set(n, { u: n, name: d.name, bio: d.desc, color: d.color, created: now(), rel: {}, status: 'online', bot: true }); saveUser(users.get(n)); }
+    const u = users.get(n); if (n !== BOT) u.bot = true;
+    const old = bots.get(n) || {};
+    bots.set(n, { ...old, u: n, kind, official: true, owner: OWNER, desc: d.desc, perms: d.perms, commands: d.commands, listed: kind !== 'helper',
+      manual: { intro: MANUALS[kind].intro, sections: MANUALS[kind].sections.map(([title, text]) => ({ title, text })) }, created: old.created || now() });
+    OFFICIAL[kind] = n;
+  };
+  make('helper', BOT); make('turns', 'turns'); make('sprout', 'sprout'); make('radish', 'radish');
+}
+function botProblems(b) {
+  if (b.official) return [];
+  const out = []; const u = users.get(b.u);
+  if ((b.desc || '').trim().length < BOT_RULES.descLen) out.push('needs a description of at least ' + BOT_RULES.descLen + ' letters');
+  if ((b.commands || []).length < BOT_RULES.commands) out.push('needs at least ' + BOT_RULES.commands + ' commands');
+  if (!u || !u.avatar) out.push('needs a picture');
+  if (!(b.manual && (b.manual.sections || []).length)) out.push('needs a manual with at least one section');
+  if (now() - (b.created || now()) < BOT_RULES.ageHours * 3600000) out.push('must be at least a day old');
+  if (b.unlisted) out.push('was taken off discover by turnip');
+  const o = users.get(b.owner); if (!o || o.suspended) out.push('owner account isn\'t in good standing');
+  return out;
+}
+function serverCount(n) { let k = 0; for (const s of servers.values()) if (s.bots && has(s.bots, n)) k++; return k; }
+function botPub(n, viewer) {
+  const b = botOf(n); const u = users.get(n); if (!b || !u) return null;
+  const mine = b.owner === viewer && !b.official;
+  return { u: n, name: u.name, desc: b.desc || '', color: u.color || '#9CA3AF', avatar: u.avatar || null, official: !!b.official, kind: b.kind,
+    owner: b.official ? 'turnip' : b.owner, perms: b.perms || [], commands: (b.commands || []).map(c => ({ name: c.name, desc: c.desc || '', args: c.args || '' })),
+    listed: !!b.listed && botProblems(b).length === 0, servers: serverCount(n), created: b.created || 0,
+    authorized: (users.get(viewer)?.apps || []).includes(n), mine,
+    full: mine ? { commands: b.commands || [], triggers: b.triggers || [], welcome: b.welcome || null, manual: b.manual || null, problems: botProblems(b), listedWanted: !!b.listed } : undefined };
+}
+function fill(tpl, ctx) {
+  return clip(String(tpl || '').replace(/\{random:([^}]{1,300})\}/g, (_, list) => pick(list.split('|')))
+    .replace(/\{(user|mention|username|server|channel|members|args|level|date)\}/g, (_, k) => {
+      if (k === 'user') return ctx.user ? (users.get(ctx.user)?.name || ctx.user) : '';
+      if (k === 'mention' || k === 'username') return ctx.user ? (k === 'mention' ? '@' : '') + ctx.user : '';
+      if (k === 'server') return ctx.s ? ctx.s.name : '';
+      if (k === 'channel') return ctx.ch ? '#' + ctx.ch.name : '';
+      if (k === 'members') return ctx.s ? String(humans(ctx.s).length) : '';
+      if (k === 'level') return String(ctx.level || '');
+      if (k === 'date') return new Date().toISOString().slice(0, 10);
+      return ctx.args || '';
+    }), MAX_TEXT) || '...';
+}
+// A bot posts in a channel or a DM. eph: only `to` sees it, and it isn't kept.
+function botPost(bot, conv, s, text, extra = {}, eph = null) {
+  const m = { id: rid(), from: bot, text: clip(text, MAX_TEXT), ts: now(), ...extra };
+  if (eph) {
+    m.eph = true;
+    if (s) emit(eph, { ev: 'ch_msg', sid: s.id, cid: conv.slice(3), msg: m });
+    else { const pair = conv.slice(3).split('|'); emit(eph, { ev: 'dm', with: pair[0] === eph ? pair[1] : pair[0], msg: m }); }
+    return m;
+  }
+  addMessage(conv, m);
+  if (s) emitMany(s.members, { ev: 'ch_msg', sid: s.id, cid: conv.slice(3), msg: m });
+  else { const [a, b] = conv.slice(3).split('|'); emit(a, { ev: 'dm', with: b, msg: m }); emit(b, { ev: 'dm', with: a, msg: m }); }
+  return m;
+}
+function firstText(s) { return s.channels.find(c => c.kind === 'text') || null; }
+function chOf(s, cid) { return cid ? s.channels.find(c => c.id === cid && c.kind === 'text') || null : null; }
+// Sends someone a bot's manual card in a DM. The phone turns it into a PDF.
+function sendManual(to, botName, from, text) {
+  const via = from || BOT;
+  botPost(via, dmId(to, via), null, text || ('here\'s the manual for ' + (users.get(botName)?.name || botName) + '. tap download to save it as a PDF.'), { manual: [botName] });
+}
+function giveRole(s, bot, name, roleId, on) {
+  const r = (s.roles || []).find(x => x.id === roleId); if (!r || !r.perms.every(x => SAFE_ROLE.has(x))) return false;
+  if (!botCan(s, bot, 'manage_roles') || !s.members.includes(name) || isBot(name)) return false;
+  const cur = rolesOf(s, name); if (on === cur.includes(roleId)) return false;
+  s.memberRoles = s.memberRoles || {};
+  const next = on ? [...cur, roleId] : cur.filter(x => x !== roleId);
+  if (next.length) s.memberRoles[name] = next; else delete s.memberRoles[name];
+  return true;
+}
+function turnsLog(s, text) {
+  const t = botIn(s, 'turns'); if (!t || !botCan(s, t, 'send_messages')) return;
+  const ch = chOf(s, cfgOf(s, t).log); if (ch) botPost(t, 'ch:' + ch.id, s, text, { sys: true });
+}
+
+// ---- what happens around messages ----
+const LINK_RE = /(https?:\/\/|www\.)\S+/i;
+const INVITE_LINK_RE = /turnip:\/\/invite\/|discord\.gg\//i;
+function automod(s, ch, u, text) {
+  const t = botIn(s, 'turns'); if (!t || !text) return;
+  const am = cfgOf(s, t).automod; if (!am || !botCan(s, t, 'read_messages')) return;
+  if (s.owner === u.u || can(s, u.u, 'manage_messages')) return;
+  let why = null;
+  if (am.invites && INVITE_LINK_RE.test(text)) why = 'invites aren\'t allowed here';
+  else if (am.links && LINK_RE.test(text)) why = 'links aren\'t allowed here';
+  else if (am.caps && text.replace(/[^A-Za-z]/g, '').length >= 10) { const letters = text.replace(/[^A-Za-z]/g, ''); if (letters.replace(/[^A-Z]/g, '').length / letters.length > 0.7) why = 'please don\'t write in all caps'; }
+  if (!why && am.mentions) { const n = (text.match(/@[a-z0-9._]{3,20}/g) || []).length; if (n >= am.mentions) why = 'that\'s too many @mentions in one message'; }
+  if (!why && am.spam) {
+    const k = s.id + '|' + u.u; const list = (spamSeen.get(k) || []).filter(x => now() - x.t < 30000);
+    if (list.filter(x => x.text === text.toLowerCase()).length >= 2) why = 'you sent that a few times already';
+    list.push({ t: now(), text: text.toLowerCase() }); spamSeen.set(k, list.slice(-6)); if (spamSeen.size > 20000) spamSeen.clear();
+  }
+  if (why) { turnsLog(s, 'auto-mod stopped a message from @' + u.u + ' in #' + ch.name + ': ' + why); fail('turns stopped this: ' + why); }
+}
+function levelOf(xp) { let lv = 0, need = 100; while (xp >= need) { xp -= need; lv++; need = 5 * lv * lv + 50 * lv + 100; } return { lv, into: xp, need }; }
+function afterChannelMessage(s, ch, u, m) {
+  // sprout: xp and levels
+  const sp = botIn(s, 'sprout');
+  if (sp && botCan(s, sp, 'read_messages')) {
+    const cfg = cfgOf(s, sp); const k = s.id + '|' + u.u;
+    if (!(cfg.noxp || []).includes(ch.id) && now() - (xpLast.get(k) || 0) >= 60000) {
+      xpLast.set(k, now()); if (xpLast.size > 50000) xpLast.clear();
+      s.xp = s.xp || {}; const before = levelOf(s.xp[u.u] || 0).lv;
+      s.xp[u.u] = (s.xp[u.u] || 0) + 15 + crypto.randomInt(11);
+      const after = levelOf(s.xp[u.u]).lv; let changed = false;
+      if (after > before) {
+        for (const r of cfg.rewards || []) if (r.level <= after && giveRole(s, sp, u.u, r.role, true)) changed = true;
+        const where = cfg.announce === 'off' ? null : cfg.announce && cfg.announce !== 'here' ? chOf(s, cfg.announce) : ch;
+        if (where && botCan(s, sp, 'send_messages')) botPost(sp, 'ch:' + where.id, s, fill(cfg.text || 'gg {mention}, you reached level {level}!', { user: u.u, s, ch: where, level: after }));
+      }
+      saveServer(s); if (changed) pushServer(s);
+    }
+  }
+  // keyword replies from people's own bots
+  for (const n of Object.keys(s.bots || {})) {
+    const b = botOf(n); if (!b || b.official || !(b.triggers || []).length) continue;
+    if (!botCan(s, n, 'read_messages') || !botCan(s, n, 'send_messages')) continue;
+    trigger(n, b, 'ch:' + ch.id, s, ch, u, m.text);
+  }
+}
+function trigger(n, b, conv, s, ch, u, text) {
+  const low = ' ' + String(text || '').toLowerCase().replace(/[^a-z0-9@#' ]/g, ' ') + ' ';
+  const hit = (b.triggers || []).find(t => t.word && low.includes(' ' + t.word + ' '));
+  if (!hit) return;
+  const k = n + '|' + conv; if (now() - (trigLast.get(k) || 0) < 8000) return;
+  trigLast.set(k, now()); if (trigLast.size > 20000) trigLast.clear();
+  setTimeout(() => { if (users.has(n)) botPost(n, conv, s, fill(hit.reply, { user: u.u, s, ch })); }, 400);
+}
+function onJoin(s, name) {
+  const t = botIn(s, 'turns');
+  if (t) {
+    const cfg = cfgOf(s, t); let changed = false;
+    for (const r of cfg.autoroles || []) if (giveRole(s, t, name, r, true)) changed = true;
+    if (changed) saveServer(s);
+    if (cfg.welcome && cfg.welcome.on && botCan(s, t, 'send_messages')) { const ch = chOf(s, cfg.welcome.cid) || firstText(s); if (ch) botPost(t, 'ch:' + ch.id, s, fill(cfg.welcome.text || 'welcome to {server}, {mention}!', { user: name, s, ch })); }
+    turnsLog(s, '@' + name + ' joined. there are ' + humans(s).length + ' people here now.');
+  }
+  for (const n of Object.keys(s.bots || {})) {
+    const b = botOf(n); if (!b || b.official || !b.welcome || !b.welcome.on || !botCan(s, n, 'send_messages')) continue;
+    const ch = firstText(s); if (ch) botPost(n, 'ch:' + ch.id, s, fill(b.welcome.text, { user: name, s, ch }));
+  }
+  for (const ch of s.channels) if (ch.kind === 'text') askToShare('ch:' + ch.id, s, name);
+}
+function onLeave(s, name, how) {
+  const t = botIn(s, 'turns'); if (!t) return;
+  const cfg = cfgOf(s, t);
+  if (how === 'left' && cfg.goodbye && cfg.goodbye.on && botCan(s, t, 'send_messages')) { const ch = chOf(s, cfg.goodbye.cid) || firstText(s); if (ch) botPost(t, 'ch:' + ch.id, s, fill(cfg.goodbye.text || '{user} left {server}.', { user: name, s, ch })); }
+  turnsLog(s, '@' + name + (how === 'left' ? ' left.' : how === 'ban' ? ' was banned.' : ' was kicked.'));
+}
+function onReact(s, id, m, name, e, on) {
+  const t = botIn(s, 'turns'); if (!t) return;
+  const rr = (cfgOf(s, t).rr || []).find(x => x.mid === m.id); if (!rr) return;
+  const pair = rr.pairs.find(x => x.emoji === e); if (!pair) return;
+  if (giveRole(s, t, name, pair.role, on)) { saveServer(s); pushServer(s); }
+}
+
+// ---- commands ----
+function commandsFor(name, conv, s) {
+  const out = []; const add = (n, list) => { for (const c of list) out.push({ ...c, bot: n, botName: users.get(n)?.name || n }); };
+  add(BOT, OFFICIAL_DEFS.helper.commands);
+  if (s) {
+    for (const n of Object.keys(s.bots || {})) {
+      const b = botOf(n); if (!b || !botCan(s, n, 'send_messages')) continue;
+      add(n, b.commands || []);
+      if (b.kind === 'turns') add(n, (cfgOf(s, n).commands || []).map(c => ({ name: c.name, desc: 'a command made for this server' })));
+    }
+  } else if (conv.startsWith('dm:')) {
+    const other = conv.slice(3).split('|').find(x => x !== name);
+    const b = botOf(other); if (b && other !== BOT && (users.get(name)?.apps || []).includes(other)) add(other, (b.commands || []).filter(c => !['turns', 'sprout'].includes(b.kind)));
+  }
+  const seen = new Set(); return out.filter(c => !seen.has(c.name) && seen.add(c.name));
+}
+function runCommand(u, conv, s, ch, text) {
+  const mt = /^\/([a-z0-9_-]{1,32})(?:\s+([\s\S]*))?$/i.exec(text.trim()); if (!mt) return false;
+  const name = mt[1].toLowerCase(), args = (mt[2] || '').trim();
+  const cmd = commandsFor(u.u, conv, s).find(c => c.name === name); if (!cmd) return false;
+  const bot = cmd.bot, kind = kindOf(bot);
+  const head = { cmd: { u: u.u, name } };
+  const say = (t, eph = false, extra = {}) => botPost(bot, conv, s, t, { ...head, ...extra }, eph ? u.u : null);
+  if (cmd.perm && s && !can(s, u.u, cmd.perm)) { say('you need the ' + cmd.perm.replace(/_/g, ' ') + ' permission to use /' + name + '.', true); return true; }
+  if (kind === 'helper') helperCommand(u, conv, s, name, args, say);
+  else if (kind === 'turns') turnsCommand(u, conv, s, ch, bot, name, args, say);
+  else if (kind === 'sprout') sproutCommand(u, s, bot, name, args, say);
+  else if (kind === 'radish') radishCommand(u, name, args, say);
+  else { const c = (botOf(bot).commands || []).find(x => x.name === name); if (c) say(fill(c.reply, { user: u.u, s, ch, args }), !!c.eph); }
+  return true;
+}
+function helperCommand(u, conv, s, name, args, say) {
+  if (name === 'help') {
+    const list = commandsFor(u.u, conv, s);
+    const by = new Map(); for (const c of list) { if (!by.has(c.botName)) by.set(c.botName, []); by.get(c.botName).push('/' + c.name + (c.args ? ' ' + c.args : '') + ': ' + c.desc); }
+    say([...by].map(([b, l]) => b + '\n' + l.join('\n')).join('\n\n'), true); return;
+  }
+  if (name === 'manual-setup') {
+    const want = args.toLowerCase().replace(/^@/, '');
+    let names;
+    if (want) { const hit = [...bots.keys()].find(n => n === want || (users.get(n)?.name || '').toLowerCase() === want); if (!hit) { say('i couldn\'t find a bot called ' + want + '.', true); return; } names = [hit]; }
+    else if (s) names = [BOT, ...Object.keys(s.bots || {}).filter(n => bots.has(n))];
+    else { const other = conv.slice(3).split('|').find(x => x !== u.u); names = bots.has(other) ? [other] : [BOT]; }
+    const words = names.length === 1 ? 'here\'s the manual for ' + (users.get(names[0])?.name || names[0]) + ' again. tap download to save it as a PDF.' : 'here are the manuals for the bots in this server. tap download to save one as a PDF.';
+    if (!s && conv.startsWith('dm:')) say(words, false, { manual: names });
+    else say(words, true, { manual: names });
+    return;
+  }
+  if (name === 'tip') { say(pick(TIPS), true); return; }
+  if (name === 'about') { say('turnip ' + VERSION + ': chat, servers, calls and bots, made by @' + OWNER + '. bots run inside turnip and only do what you authorize.', true); }
+}
+function turnsCommand(u, conv, s, ch, bot, name, args, say) {
+  if (!s) { say('turns works in servers. add it from explore > bots.', true); return; }
+  const cfg = cfgOf(s, bot);
+  const custom = (cfg.commands || []).find(c => c.name === name);
+  if (custom && !OFFICIAL_DEFS.turns.commands.some(c => c.name === name)) { say(fill(custom.reply, { user: u.u, s, ch, args })); return; }
+  const need = p => { if (!botCan(s, bot, p)) { say('turns wasn\'t given the ' + p.replace(/_/g, ' ') + ' permission here. change it in server settings > bots.', true); return false; } return true; };
+  if (name === 'purge') {
+    if (!need('manage_messages')) return;
+    const n = Math.max(1, Math.min(50, parseInt(args, 10) || 0)); if (!parseInt(args, 10)) { say('tell me how many, like /purge 10.', true); return; }
+    const arr = convs.get(conv) || []; const gone = arr.splice(Math.max(0, arr.length - n), n);
+    for (const m of gone) { dropImg(m); emitMany(s.members, { ev: 'msg_deleted', conv, id: m.id }); }
+    saveConv(conv); audit(s, u.u, 'used /purge in #' + ch.name + ' (' + gone.length + ')'); saveServer(s);
+    turnsLog(s, '@' + u.u + ' deleted ' + gone.length + ' messages in #' + ch.name + '.');
+    say('deleted ' + gone.length + ' messages.', true); return;
+  }
+  if (name === 'slowmode') {
+    if (!need('manage_channels')) return;
+    const sec = Math.max(0, Math.min(21600, parseInt(args, 10) || 0)); ch.slow = sec; audit(s, u.u, 'set slow mode in #' + ch.name + ' with turns'); saveServer(s); pushServer(s);
+    say(sec ? 'slow mode is on: one message every ' + sec + ' seconds.' : 'slow mode is off.'); return;
+  }
+  if (name === 'lock' || name === 'unlock') {
+    if (!need('manage_channels')) return;
+    ch.readonly = name === 'lock'; audit(s, u.u, name + 'ed #' + ch.name + ' with turns'); saveServer(s); pushServer(s);
+    say(ch.readonly ? 'this channel is locked. only moderators can post.' : 'this channel is open again.'); return;
+  }
+  if (name === 'say') {
+    if (!args) { say('tell me what to say, like /say hello everyone.', true); return; }
+    let t = args; if (/@(everyone|here)\b/i.test(t) && !can(s, u.u, 'mention_everyone')) t = t.replace(/@(everyone|here)\b/gi, '@\u200b$1');
+    if (filtered(s, t)) { say('that has a word this server blocks.', true); return; }
+    botPost(bot, conv, s, t); return;
+  }
+  if (name === 'welcome-test') { const w = cfg.welcome; say(w && w.on ? fill(w.text || 'welcome to {server}, {mention}!', { user: u.u, s, ch }) : 'the welcome message is off. turn it on in server settings > bots > turns.', true); return; }
+  if (name === 'turns') {
+    const am = cfg.automod || {}; const on = [];
+    if (cfg.welcome?.on) on.push('welcome messages'); if (cfg.goodbye?.on) on.push('goodbye messages');
+    if ((cfg.autoroles || []).length) on.push((cfg.autoroles || []).length + ' auto roles'); if ((cfg.rr || []).length) on.push((cfg.rr || []).length + ' reaction role messages');
+    const mods = ['links', 'invites', 'caps', 'spam'].filter(k => am[k]); if (am.mentions) mods.push(am.mentions + '+ mentions'); if (mods.length) on.push('auto-mod for ' + mods.join(', '));
+    if (chOf(s, cfg.log)) on.push('logs in #' + chOf(s, cfg.log).name); if ((cfg.commands || []).length) on.push((cfg.commands || []).length + ' custom commands');
+    say(on.length ? 'turns is doing: ' + on.join(', ') + '.' : 'turns isn\'t set up yet. open server settings > bots > turns.', true);
+  }
+}
+function sproutCommand(u, s, bot, name, args, say) {
+  if (!s) { say('sprout works in servers. add it from explore > bots.', true); return; }
+  const cfg = cfgOf(s, bot); s.xp = s.xp || {};
+  const who = (args.match(/@?([a-z0-9._]{3,20})/i) || [])[1]?.toLowerCase();
+  if (name === 'rank') {
+    const n = who && s.members.includes(who) ? who : u.u; const xp = s.xp[n] || 0; const l = levelOf(xp);
+    const order = Object.entries(s.xp).filter(([k]) => s.members.includes(k)).sort((a, b) => b[1] - a[1]); const pos = order.findIndex(([k]) => k === n) + 1;
+    say((users.get(n)?.name || n) + ' is level ' + l.lv + ' with ' + xp + ' xp' + (pos ? ' (#' + pos + ' here)' : '') + '. ' + (l.need - l.into) + ' xp to level ' + (l.lv + 1) + '.'); return;
+  }
+  if (name === 'leaderboard') {
+    const top = Object.entries(s.xp).filter(([k]) => s.members.includes(k)).sort((a, b) => b[1] - a[1]).slice(0, 10);
+    say(top.length ? 'top in ' + s.name + '\n' + top.map(([k, v], i) => (i + 1) + '. ' + (users.get(k)?.name || k) + ': level ' + levelOf(v).lv + ' (' + v + ' xp)').join('\n') : 'nobody has xp yet. start chatting!'); return;
+  }
+  if (name === 'levels') {
+    const r = (cfg.rewards || []).map(x => 'level ' + x.level + ': ' + ((s.roles || []).find(y => y.id === x.role)?.name || 'a deleted role'));
+    say(r.length ? 'role rewards\n' + r.join('\n') : 'there are no role rewards yet.', true); return;
+  }
+  if (name === 'xp-reset') {
+    if (!who || !s.members.includes(who)) { say('tell me who, like /xp-reset @name.', true); return; }
+    delete s.xp[who]; audit(s, u.u, 'reset xp for @' + who); saveServer(s); say('xp for ' + who + ' is back to 0.', true);
+  }
+}
+const EIGHT = ['yes.', 'no.', 'definitely.', 'not a chance.', 'ask again later.', 'probably.', 'i wouldn\'t count on it.', 'without a doubt.', 'the turnips say yes.', 'very doubtful.', 'maybe. who knows.', 'signs point to yes.'];
+function seeded(text, n) { return parseInt(sha('radish|' + text.toLowerCase().trim()).slice(0, 8), 16) % n; }
+function radishCommand(u, name, args, say) {
+  if (name === 'roll') {
+    const d = /^(\d{1,2})?d(\d{1,4})$/i.exec(args) || (/^\d{1,4}$/.test(args) ? [null, '1', args] : null);
+    const count = Math.max(1, Math.min(20, parseInt(d ? d[1] || '1' : '1', 10))), sides = Math.max(2, Math.min(1000, parseInt(d ? d[2] : '6', 10)));
+    const rolls = Array.from({ length: count }, () => 1 + crypto.randomInt(sides));
+    say('🎲 ' + (count > 1 ? rolls.join(' + ') + ' = ' + rolls.reduce((a, b) => a + b, 0) : 'you rolled ' + rolls[0]) + ' (d' + sides + ')'); return;
+  }
+  if (name === 'flip') { say('🪙 ' + (crypto.randomInt(2) ? 'heads' : 'tails') + '!'); return; }
+  if (name === '8ball') { say(args ? '🎱 ' + pick(EIGHT) : 'ask me a question, like /8ball will it snow?', !args); return; }
+  if (name === 'choose') { const o = args.split(/,|\bor\b/).map(x => x.trim()).filter(Boolean); say(o.length >= 2 ? 'i pick ' + pick(o) + '.' : 'give me a few choices, like /choose pizza, tacos, sushi', o.length < 2); return; }
+  if (name === 'rps') {
+    const all = ['rock', 'paper', 'scissors']; const me = all.indexOf(args.toLowerCase().trim());
+    if (me < 0) { say('pick rock, paper or scissors, like /rps rock', true); return; }
+    const r = crypto.randomInt(3); const res = r === me ? 'a tie!' : (me - r + 3) % 3 === 1 ? 'you win!' : 'i win!';
+    say('you picked ' + all[me] + ', i picked ' + all[r] + '. ' + res); return;
+  }
+  if (name === 'rate') { say(args ? 'i give ' + args + ' a ' + seeded(args, 11) + '/10.' : 'tell me what to rate, like /rate pineapple pizza', !args); return; }
+  if (name === 'ship') {
+    const parts = args.split(/\s+and\s+|\s*\+\s*|\s*&\s*|\s*,\s*/).map(x => x.trim()).filter(Boolean);
+    if (parts.length < 2) { say('give me two things, like /ship cats and dogs', true); return; }
+    const pct = seeded([...parts].sort().join('|'), 101);
+    say('💞 ' + parts[0] + ' and ' + parts[1] + ': ' + pct + '%. ' + (pct > 80 ? 'a perfect match!' : pct > 50 ? 'pretty good together.' : pct > 20 ? 'it could work.' : 'yikes.')); return;
+  }
+  if (name === 'number') {
+    const nums = (args.match(/-?\d+/g) || []).map(Number); let lo = 1, hi = 100;
+    if (nums.length === 1) hi = nums[0]; else if (nums.length >= 2) { lo = Math.min(nums[0], nums[1]); hi = Math.max(nums[0], nums[1]); }
+    if (hi <= lo) hi = lo + 1; lo = Math.max(-1e9, lo); hi = Math.min(1e9, hi);
+    say('your number is ' + (lo + crypto.randomInt(hi - lo + 1)) + '.');
+  }
+}
+// A message to a bot in its DM that isn't a command.
+function botDm(u, bot, text) {
+  if (bot === BOT) { botReply(u.u, text); return; }
+  const b = botOf(bot); if (!b) return;
+  if (!b.official) {
+    const hit = (b.triggers || []).find(t => t.word && (' ' + text.toLowerCase() + ' ').includes(' ' + t.word + ' '));
+    setTimeout(() => { if (users.has(bot) && users.has(u.u)) botPost(bot, dmId(u.u, bot), null, hit ? fill(hit.reply, { user: u.u }) : 'type / to see what i can do.'); }, 600);
+    return;
+  }
+  setTimeout(() => { if (users.has(u.u)) botPost(bot, dmId(u.u, bot), null, b.kind === 'radish' ? 'type / to play. try /roll or /8ball.' : 'i work in servers. add me from explore > bots, then set me up in server settings > bots. /manual-setup brings back my manual.'); }, 600);
+}
+
+// ---- requests ----
+H.bots_discover = authed((c, p, u) => {
+  const q = clip(p.q, 40).trim().toLowerCase();
+  const list = [...bots.values()].filter(b => b.listed && botProblems(b).length === 0 && users.has(b.u))
+    .filter(b => !q || b.u.includes(q) || (users.get(b.u).name || '').toLowerCase().includes(q) || (b.desc || '').toLowerCase().includes(q))
+    .sort((a, b) => (b.official - a.official) || (serverCount(b.u) - serverCount(a.u))).slice(0, 60);
+  return { bots: list.map(b => botPub(b.u, u.u)), rules: BOT_RULES };
+});
+H.bot_info = authed((c, p, u) => {
+  const n = str(p.u, 40).toLowerCase(); const b = botPub(n, u.u); if (!b) fail('no bot with that name');
+  const where = memberServers(u.u).filter(s => can(s, u.u, 'manage_server')).map(s => ({ id: s.id, name: s.name, has: !!(s.bots && has(s.bots, n)), perms: granted(s, n) }));
+  return { bot: b, servers: where, manual: botOf(n).manual || null };
+});
+H.bot_manual = authed((c, p) => {
+  const n = str(p.u, 40).toLowerCase(); const b = botOf(n); if (!b) fail('no bot with that name');
+  return { u: n, name: users.get(n)?.name || n, official: !!b.official, owner: b.official ? 'turnip' : b.owner, desc: b.desc || '', perms: b.perms || [],
+    commands: (b.commands || []).map(x => ({ name: x.name, desc: x.desc || '', args: x.args || '' })), manual: b.manual || { intro: '', sections: [] }, version: VERSION };
+});
+H.bot_authorize = authed((c, p, u) => {
+  limit('user:' + u.u + ':auth', 30, 600000);
+  const n = str(p.u, 40).toLowerCase(); const b = botOf(n); if (!b) fail('no bot with that name');
+  const o = users.get(b.owner); if (!b.official && b.owner !== u.u && (!o || o.suspended || b.unlisted)) fail('this bot isn\'t available');
+  if ((u.apps || []).includes(n)) return { authorized: true };
+  u.apps = [...new Set([...(u.apps || []), n])].slice(-100); saveUser(u);
+  botPost(n, dmId(u.u, n), null, 'thanks for authorizing me, ' + u.name + '! here\'s my manual. tap download to save it as a PDF. type / to see what i can do.', { manual: [n] });
+  return { authorized: true };
+});
+H.bot_deauthorize = authed((c, p, u) => {
+  const n = str(p.u, 40).toLowerCase(); u.apps = (u.apps || []).filter(x => x !== n); saveUser(u); return { authorized: false };
+});
+H.my_apps = authed((c, p, u) => ({ bots: (u.apps || []).map(n => botPub(n, u.u)).filter(Boolean) }));
+function cleanGrant(b, list) { return Array.isArray(list) ? [...new Set(list.filter(x => (b.perms || []).includes(x)))] : (b.perms || []).slice(); }
+H.bot_add = authed((c, p, u) => {
+  limit('user:' + u.u + ':botadd', 30, 600000);
+  const s = need(c, p.id, 'manage_server'); const n = str(p.u, 40).toLowerCase(); const b = botOf(n);
+  if (!b || n === BOT) fail('that bot can\'t be added to servers');
+  const o = users.get(b.owner); if (!b.official && b.owner !== u.u && (!o || o.suspended || b.unlisted || !b.listed)) fail('this bot isn\'t available');
+  if (s.members.includes(n)) fail('it\'s already in this server');
+  if (Object.keys(s.bots || {}).length >= 15) fail('a server can have 15 bots');
+  s.bots = s.bots || {}; s.bots[n] = { perms: cleanGrant(b, p.perms), by: u.u, ts: now(), cfg: {} };
+  s.members.push(n); audit(s, u.u, 'added the bot ' + n); saveServer(s);
+  const ch = firstText(s);
+  if (ch) addMessage('ch:' + ch.id, { id: rid(), from: n, text: (users.get(n)?.name || n) + ' was added by ' + u.name + '. type / to see what it can do.', ts: now(), sys: true });
+  pushServer(s);
+  sendManual(u.u, n, BOT, 'you added ' + (users.get(n)?.name || n) + ' to ' + s.name + '. here\'s its manual. tap download to save it as a PDF.');
+  return { server: serverPub(s, u.u) };
+});
+H.bot_remove = authed((c, p, u) => {
+  const s = need(c, p.id, 'manage_server'); const n = str(p.u, 40).toLowerCase();
+  if (!s.bots || !has(s.bots, n)) return {};
+  delete s.bots[n]; s.members = s.members.filter(m => m !== n); if (has(s.memberRoles, n)) delete s.memberRoles[n];
+  audit(s, u.u, 'removed the bot ' + n); saveServer(s); pushServer(s); return {};
+});
+H.bot_perms = authed((c, p, u) => {
+  const s = need(c, p.id, 'manage_server'); const n = str(p.u, 40).toLowerCase(); const b = botOf(n);
+  if (!b || !s.bots || !has(s.bots, n)) fail('that bot isn\'t in this server');
+  s.bots[n].perms = cleanGrant(b, p.perms); audit(s, u.u, 'changed what ' + n + ' can do'); saveServer(s); pushServer(s); return {};
+});
+function cleanCommands(list, cap, withDesc) {
+  if (!Array.isArray(list)) fail('bad commands');
+  const out = []; const seen = new Set();
+  for (const x of list.slice(0, cap)) {
+    if (!x || typeof x !== 'object') continue;
+    const name = clip(x.name, 32).trim().toLowerCase().replace(/^\//, '');
+    if (!CMD_RE.test(name)) fail('command names are 1 to 32 letters, numbers, - or _');
+    if (seen.has(name)) fail('two commands are called /' + name); seen.add(name);
+    const reply = clip(x.reply, 1500).trim(); if (!reply) fail('/' + name + ' needs a reply');
+    const c = { name, reply }; if (withDesc) { c.desc = clip(x.desc, 80).trim(); c.eph = !!x.eph; }
+    out.push(c);
+  }
+  return out;
+}
+H.bot_config = authed((c, p, u) => {
+  limit('user:' + u.u + ':botcfg', 60, 60000);
+  const s = need(c, p.id, 'manage_server'); const n = str(p.u, 40).toLowerCase(); const kind = kindOf(n);
+  if (!s.bots || !has(s.bots, n) || !['turns', 'sprout'].includes(kind)) fail('that bot has no settings');
+  const cfg = cfgOf(s, n); const v = p.cfg && typeof p.cfg === 'object' ? p.cfg : {};
+  const role = id => (s.roles || []).some(r => r.id === id && r.perms.every(x => SAFE_ROLE.has(x)));
+  const msg = (o, d) => o === null ? null : (o && typeof o === 'object' ? { on: !!o.on, cid: chOf(s, str(o.cid, 20)) ? str(o.cid, 20) : null, text: clip(o.text, 500).trim() || d } : undefined);
+  if (kind === 'turns') {
+    if (has(v, 'welcome')) cfg.welcome = msg(v.welcome, 'welcome to {server}, {mention}!');
+    if (has(v, 'goodbye')) cfg.goodbye = msg(v.goodbye, '{user} left {server}.');
+    if (has(v, 'autoroles')) { if (!Array.isArray(v.autoroles)) fail('bad roles'); cfg.autoroles = [...new Set(v.autoroles.map(x => str(x, 20)))].filter(role).slice(0, 10); }
+    if (has(v, 'automod')) { const a = v.automod || {}; cfg.automod = { links: !!a.links, invites: !!a.invites, caps: !!a.caps, spam: !!a.spam, mentions: Math.max(0, Math.min(50, Math.floor(Number(a.mentions) || 0))) }; }
+    if (has(v, 'log')) cfg.log = chOf(s, str(v.log, 20)) ? str(v.log, 20) : null;
+    if (has(v, 'commands')) { cfg.commands = cleanCommands(v.commands, 30, false); for (const x of cfg.commands) if (OFFICIAL_DEFS.turns.commands.some(y => y.name === x.name) || OFFICIAL_DEFS.helper.commands.some(y => y.name === x.name)) fail('/' + x.name + ' is already a turns or turnip command'); }
+    if (has(v, 'rrRemove')) cfg.rr = (cfg.rr || []).filter(x => x.mid !== str(v.rrRemove, 20));
+  } else {
+    if (has(v, 'announce')) { const a = str(v.announce, 20); cfg.announce = a === 'off' || a === 'here' ? a : chOf(s, a) ? a : 'here'; }
+    if (has(v, 'text')) cfg.text = clip(v.text, 300).trim() || null;
+    if (has(v, 'noxp')) { if (!Array.isArray(v.noxp)) fail('bad channels'); cfg.noxp = v.noxp.map(x => str(x, 20)).filter(x => chOf(s, x)).slice(0, 50); }
+    if (has(v, 'rewards')) {
+      if (!Array.isArray(v.rewards)) fail('bad rewards');
+      cfg.rewards = v.rewards.map(x => ({ level: Math.max(1, Math.min(200, Math.floor(Number(x && x.level) || 0))), role: str(x && x.role, 20) })).filter(x => role(x.role)).slice(0, 25).sort((a, b) => a.level - b.level);
+    }
+  }
+  audit(s, u.u, 'changed ' + n + ' settings'); saveServer(s); pushServer(s); return { cfg };
+});
+H.bot_rr_post = authed((c, p, u) => {
+  limit('user:' + u.u + ':rr', 10, 600000);
+  const s = need(c, p.id, 'manage_server'); const t = botIn(s, 'turns'); if (!t) fail('add turns to this server first');
+  if (!botCan(s, t, 'send_messages') || !botCan(s, t, 'manage_roles')) fail('turns needs send messages and manage roles for this');
+  const ch = chOf(s, str(p.cid, 20)); if (!ch) fail('pick a text channel');
+  const text = clip(p.text, 1000).trim(); if (!text) fail('write the message people will react to');
+  if (!Array.isArray(p.pairs) || !p.pairs.length) fail('add at least one emoji and role');
+  const pairs = []; for (const x of p.pairs.slice(0, 20)) {
+    const e = str(x && x.emoji, 32); goodReaction(e, s);
+    const r = (s.roles || []).find(y => y.id === str(x.role, 20)); if (!r) fail('one of those roles is gone');
+    if (!r.perms.every(y => SAFE_ROLE.has(y))) fail('turns can\'t give ' + r.name + ' because it has moderator powers');
+    if (pairs.some(y => y.emoji === e)) fail('each emoji can only be used once'); pairs.push({ emoji: e, role: r.id });
+  }
+  const cfg = cfgOf(s, t); if ((cfg.rr || []).length >= 20) fail('turns can keep 20 reaction role messages');
+  const lines = pairs.map(x => x.emoji.startsWith('c:') ? ':' + ((s.emojis || []).find(e => e.id === x.emoji.slice(2))?.name || 'emoji') + ':' : x.emoji).map((e, i) => e + '  ' + (s.roles.find(r => r.id === pairs[i].role)?.name || ''));
+  const m = { id: rid(), from: t, text: text + '\n\n' + lines.join('\n'), ts: now(), reacts: Object.fromEntries(pairs.map(x => [x.emoji, [t]])) };
+  addMessage('ch:' + ch.id, m); emitMany(s.members, { ev: 'ch_msg', sid: s.id, cid: ch.id, msg: m });
+  cfg.rr = [...(cfg.rr || []), { mid: m.id, cid: ch.id, pairs }]; audit(s, u.u, 'posted a reaction role message in #' + ch.name); saveServer(s); pushServer(s);
+  return { mid: m.id };
+});
+H.bot_commands = authed((c, p, u) => {
+  const conv = str(p.conv, 80); const { s } = findConvFor(c, conv);
+  return { commands: commandsFor(u.u, conv, s).map(x => ({ name: x.name, desc: x.desc || '', args: x.args || '', bot: x.bot, botName: x.botName })) };
+});
+// people's own bots
+H.my_bots = authed((c, p, u) => ({ bots: [...bots.values()].filter(b => !b.official && b.owner === u.u).map(b => botPub(b.u, u.u)), rules: BOT_RULES, max: MY_BOTS }));
+H.bot_create = authed((c, p, u) => {
+  limit('user:' + u.u + ':mkbot', 10, 3600000, 'you made a lot of bots, wait a bit');
+  if ([...bots.values()].filter(b => b.owner === u.u && !b.official).length >= MY_BOTS) fail('you can make up to ' + MY_BOTS + ' bots');
+  const n = str(p.username, 40).toLowerCase().replace(/^@/, '');
+  if (!USER_RE.test(n)) fail('bot usernames are 3 to 20 characters: a-z, 0-9, dot or underscore');
+  if (RESERVED.has(n) || n === OWNER || users.has(n) || /^(turnip|turns|sprout|radish)/.test(n)) fail('that username is taken');
+  const name = clip(p.name, 32).trim() || n;
+  users.set(n, { u: n, name, bio: '', color: hex(p.color, '#9CA3AF'), avatar: null, created: now(), rel: {}, status: 'online', bot: true }); saveUser(users.get(n));
+  const b = { u: n, kind: 'custom', official: false, owner: u.u, desc: '', perms: ['send_messages'], commands: [], triggers: [], welcome: null, manual: { intro: '', sections: [] }, listed: false, created: now() };
+  bots.set(n, b); saveBot(b);
+  u.apps = [...new Set([...(u.apps || []), n])]; saveUser(u);
+  return { bot: botPub(n, u.u) };
+});
+function myBot(u, n) { const b = botOf(str(n, 40).toLowerCase()); if (!b || b.official || b.owner !== u.u) fail('that\'s not your bot'); return b; }
+H.bot_update = authed((c, p, u) => {
+  limit('user:' + u.u + ':botupd', 60, 60000);
+  const b = myBot(u, p.u); const bu = users.get(b.u);
+  if (p.name !== undefined) bu.name = clip(p.name, 32).trim() || b.u;
+  if (p.color !== undefined) bu.color = hex(p.color, bu.color);
+  if (p.avatar !== undefined) { if (p.avatar === null) bu.avatar = null; else if (typeof p.avatar === 'string' && p.avatar.length <= MAX_AVATAR) bu.avatar = p.avatar; else fail('that picture is too big'); }
+  if (p.desc !== undefined) { b.desc = clip(p.desc, 300).trim(); bu.bio = clip(b.desc, 190); }
+  if (p.commands !== undefined) b.commands = cleanCommands(p.commands, 25, true);
+  if (p.commands !== undefined) for (const x of b.commands) if (OFFICIAL_DEFS.helper.commands.some(y => y.name === x.name)) fail('/' + x.name + ' belongs to turnip, pick another name');
+  if (p.triggers !== undefined) {
+    if (!Array.isArray(p.triggers)) fail('bad keyword replies');
+    b.triggers = p.triggers.slice(0, 25).map(x => ({ word: clip(x && x.word, 30).trim().toLowerCase().replace(/[^a-z0-9@#' ]/g, ''), reply: clip(x && x.reply, 1000).trim() })).filter(x => x.word && x.reply);
+  }
+  if (p.welcome !== undefined) b.welcome = p.welcome && typeof p.welcome === 'object' ? { on: !!p.welcome.on, text: clip(p.welcome.text, 500).trim() || 'welcome, {mention}!' } : null;
+  if (p.manual !== undefined) {
+    const m = p.manual && typeof p.manual === 'object' ? p.manual : {};
+    b.manual = { intro: clip(m.intro, 1000).trim(), sections: (Array.isArray(m.sections) ? m.sections : []).slice(0, 20).map(x => ({ title: clip(x && x.title, 60).trim(), text: clip(x && x.text, 3000).trim() })).filter(x => x.title && x.text) };
+  }
+  b.perms = ['send_messages', ...(b.triggers.length ? ['read_messages'] : [])];
+  if (p.listed !== undefined) { if (p.listed && botProblems(b).length) fail('your bot can\'t be on discover yet: it ' + botProblems(b).join(', ')); b.listed = !!p.listed; }
+  saveUser(bu); saveBot(b); broadcastProfile(b.u);
+  for (const s of servers.values()) if (s.bots && has(s.bots, b.u)) { s.bots[b.u].perms = s.bots[b.u].perms.filter(x => b.perms.includes(x)); saveServer(s); }
+  return { bot: botPub(b.u, u.u) };
+});
+function removeBot(n) {
+  for (const s of servers.values()) if (s.bots && has(s.bots, n)) { delete s.bots[n]; s.members = s.members.filter(m => m !== n); saveServer(s); pushServer(s); }
+  for (const x of users.values()) if ((x.apps || []).includes(n)) { x.apps = x.apps.filter(a => a !== n); saveUser(x); }
+  bots.delete(n); store.remove('bot:' + n); users.delete(n); store.remove('user:' + n);
+  for (const id of [...convs.keys()]) if (id.startsWith('dm:') && id.slice(3).split('|').includes(n)) dropConv(id);
+}
+H.bot_delete = authed((c, p, u) => { const b = myBot(u, p.u); removeBot(b.u); return {}; });
+H.owner_bot_unlist = ownerOnly((c, p) => { const b = botOf(str(p.u, 40)); if (!b || b.official) fail('no such bot'); b.unlisted = !!p.on; saveBot(b); return {}; });
+
 // ---------- the app owner's tools ----------
-H.owner_stats = ownerOnly(() => ({ users: users.size - 1, servers: servers.size, online: sockets.size,
+H.owner_stats = ownerOnly(() => ({ users: [...users.values()].filter(x => !x.bot && x.u !== BOT).length, bots: bots.size, servers: servers.size, online: sockets.size,
   publicServers: [...servers.values()].filter(s => s.isPublic).length, announce: meta.announce, update: meta.update || null,
   reports: (meta.reports || []).filter(r => !r.done).length }));
 H.owner_find = ownerOnly((c, p) => {
@@ -1208,9 +1873,12 @@ function load(entries) {
     }
     else if (k.startsWith('conv:')) convs.set(k.slice(5), v);
     else if (k.startsWith('att:')) { if (v && v.id) atts.set(v.id, v); }
+    else if (k.startsWith('bot:')) { if (v && v.u) bots.set(v.u, v); }
     else if (k === 'meta:main') meta = { announce: null, update: null, reports: [], ...v };
   }
-  ensureBot();
+  ensureBot(); ensureBots();
+  // accounts from before bots needed authorizing already had the turnip helper
+  for (const x of users.values()) if (!x.bot && x.u !== BOT && !Array.isArray(x.apps)) x.apps = [BOT];
 }
 // How many open sockets each address has, so one place can't open hundreds.
 const perIp = new Map();

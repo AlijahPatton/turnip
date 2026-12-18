@@ -38,7 +38,7 @@ Videos, voice messages and files in every chat, locked on your phone, plus clear
 
 ### Removed
 - Sound packs and sound effects are gone. Calls still ring with your phone's own ringtone, and you can turn that off in Settings > calls.
-- The download is smaller because the sounds are gone.
+- The download is about 101 MB. Removing the sounds saved a little, and the video tools added a little more.
 
 ## 0.6.0
 

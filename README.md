@@ -4,7 +4,7 @@ experience discord in a new and safe way.
 
 A native Android app written in Kotlin (no WebView, no HTML), built from the turnip Canva design, plus a small server so phones can talk to each other.
 
-**Latest: turnip 0.6.0** (on the Releases page). It has text chat, servers, **voice and video calls, and screen sharing**, plus reactions, polls, pins and Twemoji.
+**Latest: turnip 0.7.0** (on the Releases page). It has text chat, servers, **voice and video calls, and screen sharing**, plus **video messages, voice messages and files** locked on your phone, reactions, polls, pins and Twemoji.
 
 ## The app
 
@@ -12,7 +12,9 @@ A native Android app written in Kotlin (no WebView, no HTML), built from the tur
 - **Home:** side rail with home, your servers, explore, add a server and settings. Tabs for all, currently online, currently offline, friends, requests sent and received.
 - **Friends and DMs:** friend requests, block and unblock, profiles with a name, bio, picture and color.
 - **Servers:** create or join by invite, explore public servers, text and voice channels, server settings (name, description, icon, color, channels, members, invites).
-- **Chat:** replies, edits, deletes, pictures, @mentions, emoji, typing line, reactions, polls, pins, forwarding, and search through the whole chat.
+- **Chat:** replies, edits, deletes, pictures, @mentions, emoji, typing line, reactions, polls, pins, forwarding, saved messages, and search through the whole chat.
+- **Videos, voice messages and files:** send them in any chat. Each one is locked on your phone with keys only the people in that chat have, so the server stores only scrambled files it can't open. People in the chat can watch, download, forward and react. Videos are shrunk to 480p and up to 3 minutes; files up to 15 MB.
+- **Error messages:** clear turnip messages for no internet, too many requests, the server being down, uploads that fail or are too big, and being signed out, with a try again button where it helps.
 - **Safety:** report messages, accounts and servers to the turnip owner; community guidelines at sign-up.
 - **Video calls:** voice and video calls between friends, from the call and camera buttons at the top of a DM. Switch between the front and back camera, mute, turn the camera off and on.
 - **Screen sharing:** share your phone's screen in a call or a voice channel (Android asks you to allow it each time).
@@ -27,7 +29,7 @@ A native Android app written in Kotlin (no WebView, no HTML), built from the tur
 Fonts: Atkinson Hyperlegible, JetBrains Mono and Fira Code (logo), under the SIL Open Font License.
 Icons: Material Symbols Rounded, under the Apache License 2.0.
 Emoji: Twemoji, CC-BY 4.0 (Twitter, Inc. and contributors, jdecked/twemoji). Sticker art: Fluent Emoji by Microsoft, MIT License. Emoji names: emoji-datasource, MIT License.
-Calls: WebRTC (BSD 3-Clause) through stream-webrtc-android (Apache License 2.0). See `licenses/`.
+Calls: WebRTC (BSD 3-Clause) through stream-webrtc-android (Apache License 2.0). Video shrinking: AndroidX Media3 (Apache License 2.0). See `licenses/`.
 `tools/build_art.py` and `tools/twemoji/` rebuild the emoji and sticker files.
 
 ## The server

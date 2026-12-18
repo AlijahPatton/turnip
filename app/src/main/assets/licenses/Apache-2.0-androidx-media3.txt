@@ -1,0 +1,2 @@
+AndroidX Media3 1.4.1 (media3-transformer, media3-effect, media3-common; used to shrink videos before sending): Apache License 2.0, Copyright The Android Open Source Project.
+The full Apache License 2.0 text is in Apache-2.0-material-symbols.txt (same license).

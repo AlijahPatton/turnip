@@ -407,6 +407,7 @@ class SettingsActivity : BaseActivity() {
                 "emoji-datasource (emoji names and order): MIT License, Cal Henderson.\n\n" +
                 "WebRTC (calls, video and screen sharing): BSD 3-Clause License, the WebRTC project authors.\n\n" +
                 "stream-webrtc-android: Apache License 2.0, Stream.io.\n\n" +
+                "AndroidX Media3 (shrinking videos before they are sent): Apache License 2.0, The Android Open Source Project.\n\n" +
                 "the full license texts come with the app and are in the licenses folder of the source code."
             ).setPositiveButton("ok", null).show()
         }

@@ -2,6 +2,44 @@
 
 Each version here becomes a GitHub release with the APK attached. The newest is at the top.
 
+## 0.7.0
+
+Videos, voice messages and files in every chat, locked on your phone, plus clear error messages and tidier pop-ups.
+
+### Video messages
+- Tap + in any chat and pick "video" to send one from your phone.
+- turnip shrinks it to 480p before sending, so it uploads fast. Videos can be up to 3 minutes long.
+- A progress bar shows while it uploads, and you can cancel it.
+- Videos show in the chat as a picture with a play button and their length. Tap to watch full screen.
+- Everyone in the chat can watch, save it to their phone, forward it and react to it.
+
+### Voice messages and files
+- Pick "voice message" to record one. Tap stop to send it, or cancel to throw it away. It plays right in the chat with a progress bar.
+- Pick "file" to send any file up to 15 MB. Others can open it with an app on their phone or save it.
+
+### Locked on your phone
+- Every video, voice message and file is locked on the sender's phone before it leaves, with keys only the people in that chat have.
+- The server only ever stores scrambled pieces it can't open. Nobody running the server, the turnip owner included, can watch them. Reports only say a message had a video.
+- Forwarding locks it again for the new chat, on your phone.
+- People who join a chat later, or sign in on a new phone, can't open what was sent before that.
+- Pictures are sent the same way as before for now.
+
+### Saved messages and media
+- Long-press a message and pick "save message" to keep it in your saved list. Open it from your status sheet.
+- The new "videos and files" button at the top of a chat lists everything that was sent there.
+
+### Error messages
+- turnip now tells you clearly when there's no internet, when you're sending too fast, when the server is down, when an upload fails or is too big, and when you've been signed out.
+- A bar at the top of a chat shows when you're offline or reconnecting.
+- Where it makes sense, there's a try again button.
+
+### Tidier pop-ups
+- Every pop-up now has the same panel behind it. Some, like files and create a poll, were showing on a see-through background.
+
+### Removed
+- Sound packs and sound effects are gone. Calls still ring with your phone's own ringtone, and you can turn that off in Settings > calls.
+- The download is smaller because the sounds are gone.
+
 ## 0.6.0
 
 The launch update: Twemoji everywhere, reactions, polls, pins, search, forwarding, reporting, and a lot more for calls.

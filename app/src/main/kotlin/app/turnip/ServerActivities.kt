@@ -276,7 +276,7 @@ class ServerSettingsActivity : BaseActivity() {
         hr.addView(ServerIconView(this).apply { server = s }, lp(dp(56), dp(56)))
         val ht = vertical()
         ht.addView(label(s.name, 19f, Fonts.bold(this), Palette.WHITE).apply { setShadowLayer(8f, 0f, 1f, Palette.BLACK) }, lp())
-        ht.addView(label("${s.members.size} members · owned by @${s.owner}", 12.5f, Fonts.regular(this), Palette.WHITE).apply { setShadowLayer(8f, 0f, 1f, Palette.BLACK) }, lp().margins(t = dp(2)))
+        ht.addView(label("${s.people.size} members · owned by @${s.owner}", 12.5f, Fonts.regular(this), Palette.WHITE).apply { setShadowLayer(8f, 0f, 1f, Palette.BLACK) }, lp().margins(t = dp(2)))
         hr.addView(ht, lp(0, WRAP, 1f).margins(l = dp(10)))
         head.addView(hr, flp(MATCH, MATCH))
         body.addView(head, lp(MATCH, dp(110)).margins(t = dp(10)))
@@ -299,7 +299,7 @@ class ServerSettingsActivity : BaseActivity() {
             row(R.drawable.ic_label, "roles", "${s.roles.size} roles") { go("roles") }
             row(R.drawable.ic_group, "@everyone", "what every member can do") { go("everyone") }
         }
-        row(R.drawable.ic_manage_accounts, "members", "${s.members.size} members" + if (s.can("kick") || s.can("ban") || s.can("timeout") || s.can("manage_roles")) " · roles, timeouts, kicks and bans" else "") { go("members") }
+        row(R.drawable.ic_manage_accounts, "members", "${s.people.size} members" + if (s.can("kick") || s.can("ban") || s.can("timeout") || s.can("manage_roles")) " · roles, timeouts, kicks and bans" else "") { go("members") }
 
         if (s.can("manage_server") || s.can("view_audit")) section("safety")
         if (s.can("manage_server")) row(R.drawable.ic_shield, "moderation", "verification ${s.verification} · ${s.filter.size} blocked words" + if (s.nsfw) " · NSFW" else "") { go("moderation") }

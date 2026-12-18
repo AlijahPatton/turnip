@@ -121,7 +121,7 @@ object Net {
     }
 
     fun sync() {
-        call("sync") { d, _ -> if (d != null) { State.applySync(d); Voice.resync(); app?.let { Vault.register(it) } } }
+        call("sync") { d, _ -> if (d != null) { State.applySync(d); Voice.resync(); app?.let { Vault.register(it); Att.shareKeys(it) } } }
     }
 
     private fun flush() { val q = ArrayList(queue); queue.clear(); for (c in q) rawSend(c) }

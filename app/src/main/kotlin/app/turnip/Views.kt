@@ -172,7 +172,7 @@ class AvatarView(ctx: Context) : View(ctx) {
             val m = Matrix(); val sc = maxOf(r.width() / bmp.width, r.height() / bmp.height)
             m.setScale(sc, sc); m.postTranslate(r.left + (r.width() - bmp.width * sc) / 2, r.top + (r.height() - bmp.height * sc) / 2)
             sh.setLocalMatrix(m); paint.shader = sh; shape(canvas, r, paint); paint.shader = null
-        } else if (u.bot) {
+        } else if (u.bot && u.u == "turnip") {
             paint.shader = null; paint.color = if (Palette.colorMode) 0xFF2A2140.toInt() else 0xFF2A2A2A.toInt(); shape(canvas, r, paint)
             val s = r.width() * 0.62f
             val dst = RectF(r.centerX() - s / 2, r.centerY() - s / 2, r.centerX() + s / 2, r.centerY() + s / 2)

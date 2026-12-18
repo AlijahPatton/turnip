@@ -215,7 +215,7 @@ object Sheets {
         val box = a.vertical().apply { background = rounded(Palette.PANEL, a.dp(22).toFloat()); setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(20)) }
         box.addView(handle(a), lp(a.dp(40), a.dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = a.dp(10) })
         lateinit var d: Dialog
-        box.addView(a.label("members · ${s.members.size}", 16f, Fonts.bold(a)), lp().margins(l = a.dp(8), b = a.dp(4)))
+        box.addView(a.label("members · ${s.people.size}", 16f, Fonts.bold(a)), lp().margins(l = a.dp(8), b = a.dp(4)))
         val groups = LinkedHashMap<String, MutableList<Member>>()
         for (r in s.roles.filter { it.hoist }) groups[r.name] = mutableListOf()
         groups["online"] = mutableListOf(); groups["offline"] = mutableListOf()

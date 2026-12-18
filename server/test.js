@@ -268,8 +268,10 @@ function stop(p) {
     assert(['help', 'manual-setup', 'purge', 'rank', 'roll'].every(x => cn.includes(x))); step('commands listed for a channel');
     await a.call('server_update', { id: server.id, verification: 'none' });
     const ms = await b.call('ch_send', { cid: gen.id, text: '/manual-setup' }); assert(ms.cmd);
-    const mse = await b.next(e => e.ev === 'ch_msg' && e.msg.eph && e.msg.manual); assert(mse.msg.manual.includes('turns') && mse.msg.manual.includes('turnip'));
-    await sleep(200); assert(!a.events.some(e => e.ev === 'ch_msg' && e.msg.eph)); step('/manual-setup brings manuals back, only for you');
+    const ask = await b.next(e => e.ev === 'ch_msg' && e.msg.eph && /manual-setup @botname/.test(e.msg.text)); assert(!ask.msg.manual);
+    await b.call('ch_send', { cid: gen.id, text: '/manual-setup @turns' });
+    const mse = await b.next(e => e.ev === 'ch_msg' && e.msg.eph && e.msg.manual); assert.deepStrictEqual(mse.msg.manual, ['turns']);
+    await sleep(200); assert(!a.events.some(e => e.ev === 'ch_msg' && e.msg.eph)); step('/manual-setup @botname brings one manual back, only for you');
     await a.call('member_roles', { id: server.id, u: 'bob', roles: [] });
     await a.call('bot_config', { id: server.id, u: 'turns', cfg: { automod: { links: true }, commands: [{ name: 'socials', reply: 'hi {user}, args: {args}' }] } });
     await assert.rejects(b.call('ch_send', { cid: gen.id, text: 'go to https://example.com' }), /turns stopped this: links/);

@@ -56,7 +56,10 @@ class ChatActivity : BaseActivity() {
             "conv:$convId" -> reload(stick = !listView.canScrollVertically(1))
             "typing:$convId" -> showTyping()
             "servers", "presence", "rel", "profile" -> { header(); adapter.notifyDataSetChanged() }
-            else -> if (t.startsWith("att:")) adapter.notifyDataSetChanged()
+            else -> {
+                if (t.startsWith("attshared:")) attErr.remove(t.removePrefix("attshared:"))
+                if (t.startsWith("att:")) adapter.notifyDataSetChanged()
+            }
         }
     }
     private val tick = object : Runnable { override fun run() { showTyping(); listView.postDelayed(this, 2000) } }
@@ -611,9 +614,10 @@ class ChatActivity : BaseActivity() {
             card.setPadding(dp(12), dp(10), dp(12), dp(10))
             val row = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
             row.addIcon(icon(if (problem.contains("expired")) R.drawable.ic_schedule else R.drawable.ic_lock, Palette.TEXT_MUTED, 20, 26), 26)
-            row.addView(label((Att.word(m) ?: "a file") + " · " + (if (problem.contains("expired")) "expired" else problem), 13f, Fonts.regular(this), Palette.TEXT_MUTED), lp(0, WRAP, 1f).margins(l = dp(8)))
+            row.addView(label((Att.word(m) ?: "a file") + " · " + (if (problem.contains("expired")) "expired" else if (problem == Att.WAITING) "waiting for the key" else problem), 13f, Fonts.regular(this), Palette.TEXT_MUTED), lp(0, WRAP, 1f).margins(l = dp(8)))
             card.addView(row, lp(dp(260), WRAP))
-            if (!problem.contains("expired") && !problem.contains("before this phone")) card.setOnClickListener { attErr.remove(a.id); adapter.notifyDataSetChanged() }
+            if (problem == Att.WAITING) card.setOnClickListener { toast("this was $problem.", Popup.Kind.INFO) }
+            else if (!problem.contains("expired")) card.setOnClickListener { attErr.remove(a.id); adapter.notifyDataSetChanged() }
             return card
         }
         val dl = Att.down[a.id]

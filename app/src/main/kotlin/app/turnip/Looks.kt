@@ -260,7 +260,8 @@ fun BaseActivity.badgeChip(res: Int, text: String, tint: Int = Palette.WHITE): V
 object Badges {
     fun info(b: String): Pair<Int, String>? = when (b) {
         "owner" -> R.drawable.ic_crown to "turnip owner"
-        "bot" -> R.drawable.ic_bolt to "turnip bot"
+        "bot" -> R.drawable.ic_verified to "official turnip bot"
+        "app" -> R.drawable.ic_smart_toy to "bot made on turnip"
         "staff" -> R.drawable.ic_shield to "turnip staff"
         "supporter" -> R.drawable.ic_favorite to "supporter"
         "bug_hunter" -> R.drawable.ic_bug to "bug hunter"

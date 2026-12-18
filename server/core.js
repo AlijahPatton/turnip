@@ -1159,7 +1159,7 @@ const OFFICIAL_DEFS = {
   helper: { name: 'turnip', color: '#8B5CF6', desc: 'the official turnip helper. tips, help with every command, and manuals for your bots.', perms: [],
     commands: [
       { name: 'help', desc: 'list every command you can use here' },
-      { name: 'manual-setup', desc: 'get a bot\'s manual back as a PDF', args: '[bot]' },
+      { name: 'manual-setup', desc: 'get a bot\'s manual back as a PDF', args: '[@bot]' },
       { name: 'tip', desc: 'a random turnip tip' },
       { name: 'about', desc: 'what turnip is' },
     ] },
@@ -1196,7 +1196,7 @@ const MANUALS = {
   helper: { intro: 'turnip is the friendly helper that lives in the app. it\'s your first friend, it answers in your DMs, and it keeps the manuals for every bot.',
     sections: [
       ['getting started', 'turnip is already authorized on every new account, so you can DM it right away. say hi, ask for help, or type / to see commands.'],
-      ['manuals', 'every bot comes with a PDF manual like this one. when you authorize a bot, or add one to a server, its manual arrives in your DMs. tap download to save it.\n\nif you lost a manual or deleted it, type /manual-setup in any chat. in a server you\'ll get the manuals for every bot there. add a name to get just one, like /manual-setup turns.'],
+      ['manuals', 'every bot comes with a PDF manual like this one. when you authorize a bot, or add one to a server, its manual arrives in your DMs. tap download to save it.\n\nif you lost a manual or deleted it, type /manual-setup in any chat. if there\'s only one bot, that\'s all you need. if you have more than one, name the bot, like /manual-setup @turns.'],
       ['authorized apps', 'bots can only talk to you after you authorize them. see and remove them in settings > authorized apps.'],
     ] },
   turns: { intro: 'turns runs your server for you. it\'s free, and everything is set up from server settings > bots > turns.',
@@ -1430,10 +1430,18 @@ function helperCommand(u, conv, s, name, args, say) {
   if (name === 'manual-setup') {
     const want = args.toLowerCase().replace(/^@/, '');
     let names;
-    if (want) { const hit = [...bots.keys()].find(n => n === want || (users.get(n)?.name || '').toLowerCase() === want); if (!hit) { say('i couldn\'t find a bot called ' + want + '.', true); return; } names = [hit]; }
-    else if (s) names = [BOT, ...Object.keys(s.bots || {}).filter(n => bots.has(n))];
-    else { const other = conv.slice(3).split('|').find(x => x !== u.u); names = bots.has(other) ? [other] : [BOT]; }
-    const words = names.length === 1 ? 'here\'s the manual for ' + (users.get(names[0])?.name || names[0]) + ' again. tap download to save it as a PDF.' : 'here are the manuals for the bots in this server. tap download to save one as a PDF.';
+    if (want) { const hit = [...bots.keys()].find(n => n === want || (users.get(n)?.name || '').toLowerCase() === want); if (!hit) { say('i couldn\'t find a bot called ' + want + '. try /manual-setup @botname.', true); return; } names = [hit]; }
+    else {
+      const other = !s && conv.startsWith('dm:') ? conv.slice(3).split('|').find(x => x !== u.u) : null;
+      // in a bot's own DM it's that bot; in a server it's the bots there; anywhere else it's the bots you've authorized
+      const pool = other && bots.has(other) ? [other] : s ? Object.keys(s.bots || {}).filter(n => bots.has(n)) : (u.apps || []).filter(n => n !== BOT && bots.has(n));
+      if (pool.length > 1) {
+        say((s ? 'this server has ' : 'you have ') + pool.length + ' bots: ' + pool.map(n => '@' + n).join(', ') + '. type /manual-setup @botname to get one manual back, like /manual-setup @' + pool[0] + '.', true);
+        return;
+      }
+      names = pool.length ? pool : [BOT];
+    }
+    const words = 'here\'s the manual for ' + (users.get(names[0])?.name || names[0]) + ' again. tap download to save it as a PDF.';
     if (!s && conv.startsWith('dm:')) say(words, false, { manual: names });
     else say(words, true, { manual: names });
     return;

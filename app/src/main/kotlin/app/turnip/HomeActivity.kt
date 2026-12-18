@@ -280,7 +280,7 @@ class HomeActivity : BaseActivity() {
         val mine = s.owner == State.myName
         val info = horizontal()
         info.addIcon(icon(if (mine) R.drawable.ic_crown else R.drawable.ic_group, if (mine) Palette.YELLOW else Palette.WHITE, 16, 20), 20)
-        info.addView(label((if (mine) "you own this server · " else "") + "${s.members.size} members · ${s.onlineCount()} online" + if (prefs.serverMuted(s.id)) " · muted" else "", 12f, Fonts.regular(this), Palette.WHITE).apply { setShadowLayer(8f, 0f, 1f, Palette.BLACK) }, lp(0, WRAP, 1f).margins(l = dp(4)))
+        info.addView(label((if (mine) "you own this server · " else "") + "${s.people.size} members · ${s.onlineCount()} online" + if (prefs.serverMuted(s.id)) " · muted" else "", 12f, Fonts.regular(this), Palette.WHITE).apply { setShadowLayer(8f, 0f, 1f, Palette.BLACK) }, lp(0, WRAP, 1f).margins(l = dp(4)))
         banner.addView(info, lp().margins(t = dp(4)))
         if (s.desc.isNotBlank()) banner.addView(label(s.desc, 13f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(6)))
         col.addView(headBox, lp())

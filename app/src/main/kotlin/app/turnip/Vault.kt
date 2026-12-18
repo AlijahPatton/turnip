@@ -26,7 +26,8 @@ import javax.crypto.spec.SecretKeySpec
  * Each attachment gets a fresh random key; the file is locked with AES-GCM in pieces, and that key
  * is sealed separately for every phone in the chat (ECDH with a one-time key, then AES-GCM).
  * The server stores locked pieces and sealed keys only, so nobody with access to the storage can
- * watch a video. People who join a chat later, or a phone signed in later, can't open older ones.
+ * watch a video. When someone joins a chat later, or signs in on a new phone, a phone that can already
+ * open the older ones seals their keys for the new phone too (see [Att.shareKeys]).
  */
 object Vault {
     private val random = SecureRandom()
@@ -106,12 +107,14 @@ object Vault {
     }
 
     /** Opens the copy sealed for this phone, or null if there isn't one. */
-    fun open(ctx: Context, ephB64: String, keys: JSONObject): ByteArray? {
+    fun open(ctx: Context, ephB64: String, keys: JSONObject, ephs: JSONObject? = null): ByteArray? {
         val me = State.myName; val kid = kid(ctx, me) ?: return null
         val w = keys.optString(kid).ifEmpty { return null }
+        // keys handed over later were sealed with their own one-time key
+        val e = ephs?.optString(kid)?.takeIf { it.isNotEmpty() } ?: ephB64
         return try {
             val kp = keyPair(ctx, me)
-            val eph = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(unb64(ephB64)))
+            val eph = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(unb64(e)))
             val raw = unb64(w)
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.DECRYPT_MODE, wrapKey(kp.private, eph), GCMParameterSpec(128, raw, 0, 12))

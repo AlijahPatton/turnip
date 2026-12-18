@@ -53,6 +53,9 @@ object Errors {
         Kind.TOO_BIG, Kind.OTHER -> err ?: "something went wrong"
     }
 
+    /** What went wrong, in plain words, for a line on a page. */
+    fun plain(err: String?): String? = err?.let { text(kind(null, it), it) }
+
     /** Shows what went wrong. With [retry], a card offers "try again"; otherwise a banner. */
     fun show(a: BaseActivity, err: String?, fallbackTitle: String, retry: (() -> Unit)? = null) {
         if (err == "cancelled") return

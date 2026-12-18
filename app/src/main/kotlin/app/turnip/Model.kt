@@ -31,6 +31,8 @@ data class User(
     val badges: List<String> = emptyList(),
     val suspended: Boolean = false,
     val anim: Boolean = false,
+    /** one of turnip's own bots */
+    val official: Boolean = false,
 ) {
     val online get() = status != "offline"
     val isOwner get() = "owner" in badges
@@ -40,6 +42,7 @@ data class User(
             o.str("avatar"), o.optString("status", "offline"), o.optBoolean("bot", false), o.optLong("since", 0),
             o.optString("pronouns", ""), o.str("banner"), o.theme(), o.optString("pattern", "plain"),
             o.optJSONArray("badges")?.strings() ?: emptyList(), o.optBoolean("suspended", false), o.optBoolean("anim", false),
+            o.optBoolean("official", false),
         )
     }
 }
@@ -68,6 +71,12 @@ data class Msg(
     val poll: Poll? = null,
     /** a locked video, voice message or file */
     val att: AttRef? = null,
+    /** a bot's answer to a slash command: who used it and which one */
+    val cmd: Pair<String, String>? = null,
+    /** only the person who used the command sees this, and it isn't kept */
+    val eph: Boolean = false,
+    /** bots whose manuals this message carries, ready to save as a PDF */
+    val manual: List<String> = emptyList(),
 ) {
     companion object {
         fun from(o: JSONObject): Msg {
@@ -78,6 +87,8 @@ data class Msg(
                 o.optBoolean("sys", false), false, o.optJSONObject("sticker")?.let { Sticker(it.getString("id"), it.optString("name")) },
                 reactsFrom(o.optJSONObject("reacts")), o.optJSONObject("pinned") != null, o.optJSONObject("poll")?.let { Poll.from(it) },
                 o.optJSONObject("att")?.let { AttRef(it.optString("id"), it.optString("kind"), it.optLong("size")) },
+                o.optJSONObject("cmd")?.let { it.optString("u") to it.optString("name") }, o.optBoolean("eph", false),
+                o.optJSONArray("manual")?.strings() ?: emptyList(),
             )
         }
         fun reactsFrom(o: JSONObject?): Map<String, List<String>> {
@@ -111,6 +122,8 @@ data class Channel(val id: String, val name: String, val kind: String, val topic
 data class Member(val u: String, val status: String, val roles: List<String> = emptyList(), val timeout: Long = 0)
 data class Role(val id: String, val name: String, val color: String, val perms: List<String>, val hoist: Boolean)
 data class Emoji(val id: String, val name: String)
+/** A bot in a server: what it is, what it may do there, who added it, and its settings (only for people who manage the server). */
+data class BotSlot(val u: String, val kind: String, val perms: List<String>, val by: String, val cfg: JSONObject?)
 data class AuditEntry(val ts: Long, val by: String, val what: String)
 data class Welcome(val on: Boolean, val title: String, val text: String)
 /** An extra invite link: a code (custom or random), who made it, how many used it, its limit and when it ends (0 = never). */
@@ -171,8 +184,12 @@ data class Server(
     val publicProblems: List<String> = emptyList(),
     val invites: List<Invite> = emptyList(),
     val anim: Boolean = false,
+    val bots: List<BotSlot> = emptyList(),
 ) {
-    fun onlineCount() = members.count { it.status != "offline" }
+    /** members who are people, not bots */
+    val people get() = members.filter { m -> bots.none { it.u == m.u } }
+    fun onlineCount() = people.count { it.status != "offline" }
+    fun bot(u: String) = bots.firstOrNull { it.u == u }
     fun can(p: String) = p in perms
     val isMod get() = can("manage_server") || can("manage_channels") || can("manage_roles") || can("manage_emojis") || can("kick") || can("ban") || can("timeout") || can("view_audit")
     fun member(u: String) = members.firstOrNull { it.u == u }
@@ -209,6 +226,7 @@ data class Server(
                 o.optJSONArray("publicProblems")?.strings() ?: emptyList(),
                 o.optJSONArray("invites")?.objects()?.map { Invite(it.getString("code"), it.optString("by"), it.optInt("uses"), it.optInt("max"), it.optLong("expires")) } ?: emptyList(),
                 o.optBoolean("anim", false),
+                o.optJSONArray("bots")?.objects()?.map { BotSlot(it.getString("u"), it.optString("kind", "custom"), it.optJSONArray("perms")?.strings() ?: emptyList(), it.optString("by"), it.optJSONObject("cfg")) } ?: emptyList(),
             )
         }
     }

@@ -175,6 +175,8 @@ object State {
             "reports" -> { val n = e.optInt("open"); if (n > openReports) Popup.say("someone sent a report. see it on the owner page.", Popup.Kind.WARN); openReports = n; fire("reports") }
             "announce" -> { announce = e.optJSONObject("announce"); Popup.current?.let { showAnnouncement(it) } }
             "rtc" -> Rtc.onSignal(app, e)
+            "att_share" -> Att.shareKeys(app)
+            "att_shared" -> Att.onShared(e.getString("id"))
             "voice_state" -> { Voice.remoteState(e.getString("u"), e.optBoolean("muted"), e.optBoolean("deaf")); fire("voice") }
         }
     }

@@ -149,10 +149,10 @@ object Att {
         Net.call("att_info", "id" to id) { r, err ->
             if (r == null) { finish(null, err); return@call }
             bg.execute {
-                val fk = Vault.open(ctx, r.optString("eph"), r.optJSONObject("keys") ?: JSONObject())
+                val fk = Vault.open(ctx, r.optString("eph"), r.optJSONObject("keys") ?: JSONObject(), r.optJSONObject("ephs"))
                 val meta = fk?.let { try { JSONObject(String(Vault.unlock(it, Vault.META_PIECE, unb64(r.optString("meta"))))) } catch (e: Exception) { null } }
                 main.post {
-                    if (fk == null || meta == null) finish(null, "this was sent before this phone could open it")
+                    if (fk == null || meta == null) finish(null, WAITING)
                     else finish(Info(id, r.optString("kind"), r.optLong("size"), r.optInt("n"), fk, meta), null)
                 }
             }
@@ -201,6 +201,43 @@ object Att {
             try { a.startActivity(Intent.createChooser(i, "open ${info.name}")) } catch (e: Exception) { a.toast("no app on this phone can open that") }
         }
     }
+
+    // ---------- handing keys to new members and new phones ----------
+    const val WAITING = "sent before you joined. it opens once someone who has it opens turnip"
+    private var sharing = false
+    private var again = false
+
+    /**
+     * Seals the keys of videos and files this phone can open for people in the same chats who can't yet:
+     * someone who joined later, or a phone that signed in later. The server only ever sees sealed keys.
+     */
+    fun shareKeys(ctx: Context) {
+        if (State.myName.isEmpty() || Vault.kid(ctx, State.myName) == null) return
+        if (sharing) { again = true; return }
+        sharing = true; again = false
+        Net.call("att_needs") { r, _ ->
+            val items = r?.optJSONArray("items")?.objects() ?: emptyList()
+            fun next(i: Int) {
+                if (i >= items.size) { sharing = false; if (again || items.size >= 20) main.postDelayed({ shareKeys(ctx) }, 3000); return }
+                val item = items[i]; val id = item.optString("id")
+                val need = item.optJSONArray("need")?.objects()?.map { it.optString("id") to it.optString("pub") } ?: emptyList()
+                info(ctx, id) { inf, _ ->
+                    if (inf == null || need.isEmpty()) { next(i + 1); return@info }
+                    bg.execute {
+                        val sealed = try { Vault.seal(inf.fk, need) } catch (e: Exception) { null }
+                        main.post {
+                            if (sealed == null || sealed.second.length() == 0) next(i + 1)
+                            else Net.call("att_share", "id" to id, "eph" to sealed.first, "keys" to sealed.second) { _, _ -> next(i + 1) }
+                        }
+                    }
+                }
+            }
+            if (items.isEmpty()) { sharing = false; if (again) shareKeys(ctx) } else next(0)
+        }
+    }
+
+    /** Someone sealed a key for this phone: try opening it again. */
+    fun onShared(id: String) { infos.remove(id); State.fire("attshared:$id"); State.fire("att:$id") }
 
     // ---------- saving to the phone ----------
     private var pendingSave: File? = null

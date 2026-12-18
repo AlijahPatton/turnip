@@ -68,10 +68,6 @@ class Prefs private constructor(ctx: Context) {
 
     // sounds
     /** turnip | bubbles | retro | chimes | off */
-    val soundPack get() = s("sound_pack", "turnip")
-    val soundVolume: Float get() = when (s("sound_volume", "normal")) { "soft" -> 0.35f; "loud" -> 1f; else -> 0.65f }
-    val soundSent get() = b("sound_sent", true)
-    val soundVoice get() = b("sound_voice", true)
     val soundCalls get() = b("sound_calls", true)
 
     // calls

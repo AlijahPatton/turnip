@@ -30,6 +30,7 @@ object Net {
     private val pending = HashMap<Int, Call>()
     private val queue = ArrayList<Call>()
     private var backoff = 1000L
+    private var lastSlow = 0L
     private var app: Context? = null
     var state = St.OFFLINE; private set
     var lastError: String? = null; private set
@@ -72,13 +73,20 @@ object Net {
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = main.post { if (g == gen) closed(code, reason) }.let { }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = main.post { if (g == gen) closed(-1, plainError(t)) }.let { }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = main.post { if (g == gen) closed(-1, plainError(t, response?.code ?: 0)) }.let { }
         })
     }
 
     /** Turns a network failure into plain words. The real message can name the server, so it's never shown. */
+    private fun plainError(t: Throwable, code: Int): String = when {
+        code == 429 -> "too many requests right now, wait a minute"
+        code >= 500 -> "turnip's server is down right now"
+        code == 403 -> "turnip's server turned the connection away"
+        app?.let { Errors.online(it) } == false -> "no internet connection"
+        else -> plainError(t)
+    }
     private fun plainError(t: Throwable): String = when (t) {
-        is java.net.UnknownHostException -> "no internet connection"
+        is java.net.UnknownHostException -> "can't find turnip's server"
         is java.net.SocketTimeoutException -> "turnip is taking too long to answer"
         is javax.net.ssl.SSLException -> "couldn't make a secure connection"
         is java.net.ConnectException -> "can't reach turnip right now"
@@ -113,7 +121,7 @@ object Net {
     }
 
     fun sync() {
-        call("sync") { d, _ -> if (d != null) { State.applySync(d); Voice.resync() } }
+        call("sync") { d, _ -> if (d != null) { State.applySync(d); Voice.resync(); app?.let { Vault.register(it) } } }
     }
 
     private fun flush() { val q = ArrayList(queue); queue.clear(); for (c in q) rawSend(c) }
@@ -152,7 +160,7 @@ object Net {
         }
         if (o.has("ev")) {
             val ctx = app ?: return
-            if (o.getString("ev") == "slow_down") { Popup.say("slow down a little", Popup.Kind.WARN); return }
+            if (o.getString("ev") == "slow_down") { if (System.currentTimeMillis() - lastSlow > 5000) { lastSlow = System.currentTimeMillis(); Popup.titled("too many requests", "you're going a little fast. wait a few seconds.", Popup.Kind.WARN) }; return }
             State.onEvent(o, ctx)
         }
     }

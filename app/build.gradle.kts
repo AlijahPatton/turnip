@@ -16,8 +16,8 @@ android {
         applicationId = "app.turnip"
         minSdk = 23
         targetSdk = 34
-        versionCode = 8
-        versionName = "0.6.0"
+        versionCode = 9
+        versionName = "0.7.0"
         // The GitHub build sets TURNIP_SERVER to the Cloudflare address so the app connects on its own.
         // It's stored scrambled so it doesn't show up as plain text in the APK. That only stops a quick
         // look: anything inside an app can be dug out, so the server itself checks every request.
@@ -55,9 +55,7 @@ android {
         buildConfig = true
     }
     sourceSets["main"].java.srcDirs("src/main/kotlin")
-    // sounds are opened straight from the APK, so they stay uncompressed.
     // Every phone type (arm64, arm, x86, x86_64) gets the call engine: one APK, no splits.
-    androidResources { noCompress += listOf("ogg") }
     lint {
         abortOnError = false
         checkReleaseBuilds = false
@@ -68,4 +66,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // video calls and screen sharing (WebRTC, with its native engine for every phone type)
     implementation("io.getstream:stream-webrtc-android:1.3.10")
+    // shrinking videos on the phone before they're locked and sent (AndroidX Media3, Apache License 2.0)
+    implementation("androidx.media3:media3-transformer:1.4.1")
+    implementation("androidx.media3:media3-effect:1.4.1")
+    implementation("androidx.media3:media3-common:1.4.1")
 }

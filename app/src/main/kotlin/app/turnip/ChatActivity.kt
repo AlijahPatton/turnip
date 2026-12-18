@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 /** Page 6 of the design: a DM or a server channel, with mentions, pictures, replies and typing. */
 class ChatActivity : BaseActivity() {
@@ -44,15 +45,22 @@ class ChatActivity : BaseActivity() {
     private var editing: Msg? = null
     private var lastTypingSent = 0L
     private val adapter = MsgAdapter()
+    private lateinit var uploadBar: UploadBar
+    private lateinit var connBar: TextView
+    private val attErr = HashMap<String, String>()
+    private var recorder: android.media.MediaRecorder? = null
+    private val onNet: (Net.St) -> Unit = { conn() }
     private val rows = ArrayList<Msg>()
     private val onState: (String) -> Unit = { t ->
         when (t) {
             "conv:$convId" -> reload(stick = !listView.canScrollVertically(1))
             "typing:$convId" -> showTyping()
             "servers", "presence", "rel", "profile" -> { header(); adapter.notifyDataSetChanged() }
+            else -> if (t.startsWith("att:")) adapter.notifyDataSetChanged()
         }
     }
     private val tick = object : Runnable { override fun run() { showTyping(); listView.postDelayed(this, 2000) } }
+    private val voiceTick = object : Runnable { override fun run() { if (Att.playing != null) adapter.notifyDataSetChanged(); listView.postDelayed(this, 500) } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,10 +83,16 @@ class ChatActivity : BaseActivity() {
             top.addIcon(iconButton(R.drawable.ic_videocam, "video call") { call(true) })
             top.addIcon(iconButton(R.drawable.ic_person, "profile") { Sheets.profile(this, dmWith!!) })
         }
+        top.addIcon(iconButton(R.drawable.ic_perm_media, "videos and files") { mediaList() })
         top.addIcon(iconButton(R.drawable.ic_push_pin, "pinned messages") { pins() })
         top.addIcon(iconButton(R.drawable.ic_search, "search") { search() })
         root.addView(top, lp())
         root.addView(View(this).apply { setBackgroundColor(Palette.DIVIDER) }, lp(MATCH, dp(1)))
+        connBar = label("", 12.5f, Fonts.bold(this), Palette.ON_ACCENT).apply {
+            gravity = Gravity.CENTER; setPadding(dp(12), dp(6), dp(12), dp(6)); setBackgroundColor(Palette.IDLE); gone(); isClickable = true
+            setOnClickListener { if (Net.state == Net.St.OFFLINE) Net.reconnectNow(this@ChatActivity) }
+        }
+        root.addView(connBar, lp())
 
         listView = ListView(this).apply {
             divider = null; dividerHeight = 0; isStackFromBottom = true
@@ -100,9 +114,11 @@ class ChatActivity : BaseActivity() {
         replyBar.addView(replyText, lp(0, WRAP, 1f))
         replyBar.addIcon(iconButton(R.drawable.ic_close, "cancel", Palette.TEXT_DIM, 18, 32) { clearCompose() }, 32)
         root.addView(replyBar, lp())
+        uploadBar = UploadBar(this)
+        root.addView(uploadBar, lp())
 
         val composer = horizontal().apply { setPadding(dp(8), dp(8), dp(8), dp(10)) }
-        composer.addIcon(iconButton(R.drawable.ic_add, "send a picture or a poll", Palette.WHITE, 22, 40) { attach() }.apply { background = pressable(oval(Palette.PANEL)) })
+        composer.addIcon(iconButton(R.drawable.ic_add, "send a picture, video, voice message, file or poll", Palette.WHITE, 22, 40) { attach() }.apply { background = pressable(oval(Palette.PANEL)) })
         val box = horizontal().apply { background = rounded(Palette.FIELD, dp(22).toFloat()); setPadding(dp(14), 0, dp(4), 0) }
         input = EditText(this).apply {
             background = null; setTextColor(Palette.WHITE); setHintTextColor(Palette.TEXT_MUTED); typeface = Fonts.regular(this@ChatActivity)
@@ -132,11 +148,19 @@ class ChatActivity : BaseActivity() {
         State.openConv = convId; State.unread.remove(convId); Notifier.clear(this, convId)
         val c = State.conv(convId)
         if (!c.loaded) loadHistory(null) else reload(stick = true)
-        listView.postDelayed(tick, 2000)
+        listView.postDelayed(tick, 2000); listView.postDelayed(voiceTick, 500)
+        Net.onState(onNet); conn()
+    }
+
+    private fun conn() {
+        val line = Errors.connectionLine(this)
+        connBar.gone(line == null); connBar.text = line ?: ""
+        connBar.setBackgroundColor(if (Net.state == Net.St.OFFLINE) Palette.RED else Palette.IDLE)
     }
 
     override fun onStop() {
-        super.onStop(); State.unlisten(onState); listView.removeCallbacks(tick)
+        super.onStop(); State.unlisten(onState); listView.removeCallbacks(tick); listView.removeCallbacks(voiceTick); Net.offState(onNet)
+        stopRecording(false)
         if (State.openConv == convId) State.openConv = null
         State.fire("dms"); State.fire("servers")
     }
@@ -171,7 +195,7 @@ class ChatActivity : BaseActivity() {
         val (t, kv) = if (dmWith != null) "dm_history" to ("with" to dmWith) else "ch_history" to ("cid" to cid)
         Net.call(t, kv, "before" to before) { d, err ->
             c.loading = false
-            if (d == null) { if (err != null && before == null) toast(err); return@call }
+            if (d == null) { if (err != null && before == null) Errors.show(this, err, "couldn't load messages") { loadHistory(before) }; return@call }
             val got = d.getJSONArray("msgs").objects().map { Msg.from(it) }
             if (before == null) { c.msgs.clear(); c.msgs.addAll(got) } else c.msgs.addAll(0, got)
             c.more = d.optBoolean("more"); c.loaded = true
@@ -208,15 +232,15 @@ class ChatActivity : BaseActivity() {
 
     private fun clearCompose() { replyTo = null; editing = null; replyBar.gone(); if (input.tag == "edit") { input.setText(""); input.tag = null } }
 
-    private fun send(img: String? = null, sticker: Sticker? = null, poll: JSONObject? = null) {
-        val text = if (sticker != null || poll != null) "" else input.text.toString().trim()
-        if (text.isEmpty() && img == null && sticker == null && poll == null) return
+    private fun send(img: String? = null, sticker: Sticker? = null, poll: JSONObject? = null, att: AttRef? = null) {
+        val text = if (sticker != null || poll != null || att != null) "" else input.text.toString().trim()
+        if (text.isEmpty() && img == null && sticker == null && poll == null && att == null) return
         editing?.let { m ->
             Net.call("msg_edit", "conv" to convId, "id" to m.id, "text" to text) { _, err -> if (err != null) toast(err) }
             input.setText(""); clearCompose(); return
         }
         val nonce = Keys.nonce()
-        val local = Msg("local-$nonce", State.myName, text, System.currentTimeMillis(), img, img != null, 0, replyTo?.id, nonce, pending = true, sticker = sticker,
+        val local = Msg("local-$nonce", State.myName, text, System.currentTimeMillis(), img, img != null, 0, replyTo?.id, nonce, pending = true, sticker = sticker, att = att,
             poll = poll?.let { Poll(it.optString("q"), it.getJSONArray("opts").strings(), it.optBoolean("multi"), System.currentTimeMillis() + it.optInt("hours") * 3_600_000L, emptyMap()) })
         State.conv(convId).let { if (it.loaded) it.msgs.add(local) }
         reload(stick = true)
@@ -224,15 +248,20 @@ class ChatActivity : BaseActivity() {
         if (img != null) p.put("img", img)
         if (sticker != null) p.put("sticker", sticker.id)
         if (poll != null) p.put("poll", poll)
+        if (att != null) p.put("att", att.id)
         replyTo?.let { p.put("replyTo", it.id) }
         if (dmWith != null) p.put("to", dmWith) else p.put("cid", cid)
-        if (sticker == null && poll == null) input.setText("")
+        if (sticker == null && poll == null && att == null) input.setText("")
         clearCompose()
         Net.call(if (dmWith != null) "dm_send" else "ch_send", p) { d, err ->
             val msgs = State.conv(convId).msgs
-            if (d == null) { msgs.remove(local); reload(false); toast(err ?: "couldn't send that"); if (text.isNotEmpty() && input.text.isEmpty()) input.setText(text); return@call }
+            if (d == null) {
+                msgs.remove(local); reload(false)
+                if (text.isNotEmpty() && input.text.isEmpty()) input.setText(text)
+                val again: (() -> Unit)? = if (text.isEmpty()) ({ send(img, sticker, poll, att) }) else null
+                Errors.show(this, err, "couldn't send that", again); return@call
+            }
             val m = Msg.from(d.getJSONObject("msg")); State.addMsg(convId, m)
-            if (prefs.soundSent) Sounds.play(this, "sent")
             msgs.removeAll { it.id == local.id }
             if (dmWith != null) { State.dmLast[dmWith!!] = m }
             reload(stick = true)
@@ -248,7 +277,10 @@ class ChatActivity : BaseActivity() {
     @Deprecated("framework callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (Att.onSaveResult(this, requestCode, resultCode, data)) return
         val uri = data?.data ?: return
+        if (resultCode == RESULT_OK && requestCode == REQ_VIDEO) { prepareVideo(uri); return }
+        if (resultCode == RESULT_OK && requestCode == REQ_FILE) { prepareFile(uri); return }
         if (requestCode == REQ_IMG && resultCode == RESULT_OK && PhotoEditorActivity.maybeEdit(this, requestCode, uri, "free", "edit before sending")) return
         if ((requestCode == REQ_IMG || requestCode == REQ_IMG + 1000) && resultCode == RESULT_OK) {
             val b64 = Images.encode(this, uri, 1280, 290_000)
@@ -386,6 +418,7 @@ class ChatActivity : BaseActivity() {
         m.text.isNotBlank() -> m.text
         m.sticker != null -> "sticker: " + m.sticker.name
         m.hasImg -> "a picture"
+        m.att != null -> Att.word(m) ?: "a file"
         else -> "a message"
     }
 
@@ -442,10 +475,242 @@ class ChatActivity : BaseActivity() {
     private fun attach() {
         val box = vertical().apply { setPadding(dp(12), dp(14), dp(12), dp(14)) }
         var d: android.app.Dialog? = null
+        box.addView(label("send something", 16f, Fonts.bold(this)), lp().margins(l = dp(10), b = dp(4)))
+        box.addView(label("videos, voice messages and files are locked on your phone, so only this chat can open them.", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp().margins(l = dp(10), r = dp(10), b = dp(8)))
         box.addView(sheetRow(R.drawable.ic_image, "send a picture") { d?.dismiss(); pickImage() }, lp())
+        box.addView(sheetRow(R.drawable.ic_videocam, "send a video · up to 3 minutes") { d?.dismiss(); pickVideo() }, lp())
+        box.addView(sheetRow(R.drawable.ic_mic, "record a voice message") { d?.dismiss(); recordVoice() }, lp())
+        box.addView(sheetRow(R.drawable.ic_attach_file, "send a file · up to 15 MB") { d?.dismiss(); pickFile() }, lp())
         box.addView(sheetRow(R.drawable.ic_poll, "make a poll") { d?.dismiss(); makePoll() }, lp())
         d = Sheets.sheet(this, box)
     }
+
+    // ---- videos, voice messages and files ----
+    private fun pickVideo() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE)
+        try { startActivityForResult(Intent.createChooser(i, "send a video"), REQ_VIDEO) } catch (e: Exception) { toast("no app found to pick a video") }
+    }
+
+    private fun pickFile() {
+        val i = Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+        try { startActivityForResult(Intent.createChooser(i, "send a file"), REQ_FILE) } catch (e: Exception) { toast("no app found to pick a file") }
+    }
+
+    private fun prepareVideo(uri: Uri) {
+        val probe = Compress.probe(this, uri)
+        if (probe == null) { Errors.show(this, "turnip couldn't read that video", "couldn't send that video"); return }
+        val note = if (probe.durMs > Compress.MAX_MS) " (the first 3 minutes)" else ""
+        val out = File(Att.dir(this), "vid-" + Keys.nonce() + ".mp4")
+        var stopped = false
+        uploadBar.set("shrinking your video$note...", 0f)
+        uploadBar.onCancel = { stopped = true; Compress.cancel(); out.delete(); uploadBar.hide() }
+        Compress.video(this, uri, out, { p -> if (!stopped) uploadBar.set("shrinking your video$note · ${(p * 100).toInt()}%", p) }) { f, err ->
+            if (stopped) return@video
+            if (f != null && f.length() in 1..Att.MAX_PLAIN) { sendAtt("video", f, Att.videoMeta(f, "video.mp4")); return@video }
+            f?.delete()
+            // the phone couldn't shrink it: send the original if it's small and short enough
+            if (probe.durMs > Compress.MAX_MS) { uploadBar.hide(); Errors.show(this, err ?: "that video is too long. videos can be up to 3 minutes.", "couldn't send that video"); return@video }
+            Att.copyIn(this, uri) { cf, name, mime, cerr ->
+                if (cf == null) { uploadBar.hide(); Errors.show(this, if (cerr?.contains("too big") == true) "this phone couldn't shrink that video, and it's over 15 MB." else (err ?: cerr), "couldn't send that video"); return@copyIn }
+                sendAtt("video", cf, Att.videoMeta(cf, name).put("mime", mime))
+            }
+        }
+    }
+
+    private fun prepareFile(uri: Uri) {
+        uploadBar.set("reading your file...", null); uploadBar.onCancel = { uploadBar.hide() }
+        Att.copyIn(this, uri) { f, name, mime, err ->
+            if (f == null) { uploadBar.hide(); Errors.show(this, err, "couldn't send that file"); return@copyIn }
+            sendAtt("file", f, JSONObject().put("name", name).put("mime", mime).put("bytes", f.length()))
+        }
+    }
+
+    /** Locks and uploads a file, then sends the message that points at it. */
+    private fun sendAtt(kind: String, file: File, meta: JSONObject) {
+        val tag = "up-" + Keys.nonce()
+        val what = when (kind) { "video" -> "video"; "voice" -> "voice message"; else -> meta.optString("name", "file") }
+        var stopped = false
+        uploadBar.set("locking and sending your $what...", 0f)
+        uploadBar.onCancel = { stopped = true; Att.cancel(tag); uploadBar.hide() }
+        Att.upload(this, convId, kind, file, meta, tag, { p -> if (!stopped) uploadBar.set("sending your $what · ${(p * 100).toInt()}% of ${Att.sizeText(file.length())}", p) }) { id, err ->
+            if (stopped || err == "cancelled") return@upload
+            uploadBar.hide()
+            if (id == null) { Errors.show(this, err, "couldn't send your $what") { sendAtt(kind, file, meta) }; return@upload }
+            file.delete()
+            send(att = AttRef(id, kind, file.length()))
+        }
+    }
+
+    private fun recordVoice() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), REQ_MIC); return
+        }
+        if (Rtc.inDmCall || Voice.channelId != null) { toast("leave your call first to record a voice message"); return }
+        val out = File(Att.dir(this), "rec-" + Keys.nonce() + ".m4a")
+        val r = try {
+            @Suppress("DEPRECATION") android.media.MediaRecorder().apply {
+                setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+                setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(48_000); setAudioSamplingRate(44_100); setAudioChannels(1)
+                setMaxDuration(5 * 60_000); setOutputFile(out.absolutePath); prepare(); start()
+            }
+        } catch (e: Exception) { out.delete(); Errors.show(this, "your microphone is busy or turned off", "couldn't record"); return }
+        recorder = r
+        val started = System.currentTimeMillis()
+        val box = vertical().apply { setPadding(dp(16), dp(4), dp(16), dp(16)); gravity = Gravity.CENTER_HORIZONTAL }
+        box.addView(label("recording a voice message", 16f, Fonts.bold(this)), lp(WRAP, WRAP))
+        val dot = View(this).apply { background = oval(Palette.RED) }
+        val clock = label("0:00", 34f, Fonts.monoBold(this))
+        box.addView(horizontal().apply { gravity = Gravity.CENTER_VERTICAL; addView(dot, lp(dp(14), dp(14))); addView(clock, lp(WRAP, WRAP).margins(l = dp(10))) }, lp(WRAP, WRAP).margins(t = dp(14), b = dp(4)))
+        box.addView(label("up to 5 minutes", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp(WRAP, WRAP).margins(b = dp(14)))
+        var d: android.app.Dialog? = null
+        var sent = false
+        val ticker = object : Runnable { override fun run() {
+            if (recorder !== r) return
+            val ms = System.currentTimeMillis() - started; clock.text = Att.durText(ms); dot.alpha = if ((ms / 500) % 2 == 0L) 1f else 0.3f
+            if (ms >= 5 * 60_000) { sent = true; d?.dismiss(); finishRecording(r, out, ms) } else clock.postDelayed(this, 250)
+        } }
+        clock.post(ticker)
+        val row = horizontal()
+        row.addView(secondaryButton("cancel").apply { setOnClickListener { d?.dismiss() } }, lp(0, WRAP, 1f).margins(r = dp(8)))
+        row.addView(primaryButton("send").apply { setOnClickListener { sent = true; d?.dismiss(); finishRecording(r, out, System.currentTimeMillis() - started) } }, lp(0, WRAP, 1f))
+        box.addView(row, lp())
+        d = Sheets.sheet(this, box)
+        d.setOnDismissListener { if (!sent && recorder === r) { stopRecording(false); out.delete() } }
+    }
+
+    private fun finishRecording(r: android.media.MediaRecorder, out: File, ms: Long) {
+        if (recorder !== r) return
+        if (!stopRecording(true) || ms < 700) { out.delete(); toast("that was too short to send"); return }
+        sendAtt("voice", out, JSONObject().put("name", "voice message.m4a").put("mime", "audio/mp4").put("dur", ms))
+    }
+
+    /** Stops the recorder. Gives false if nothing usable was recorded. */
+    private fun stopRecording(keep: Boolean): Boolean {
+        val r = recorder ?: return false; recorder = null
+        val ok = try { r.stop(); true } catch (e: RuntimeException) { false }
+        try { r.release() } catch (_: Exception) {}
+        return ok && keep
+    }
+
+    private fun attTitle(m: Msg) = State.user(m.from).name + " · " + Time.clock(m.ts, prefs.time24)
+
+    /** How a video, voice message or file looks in the chat. */
+    private fun attView(m: Msg, a: AttRef): View {
+        val card = vertical().apply { background = rounded(Palette.PANEL, dp(12).toFloat(), Palette.CARD_BORDER, dp(1)); setOnLongClickListener { menu(m); true } }
+        if (m.pending) {
+            card.setPadding(dp(12), dp(10), dp(12), dp(10))
+            card.addView(label("sending your ${Att.word(m)?.removePrefix("a ") ?: "file"}...", 13f, Fonts.regular(this), Palette.TEXT_DIM), lp(WRAP, WRAP))
+            return card
+        }
+        val info = Att.known(a.id)
+        val problem = attErr[a.id]
+        if (info == null && problem == null) Att.info(this, a.id) { i, err -> if (i == null) attErr[a.id] = err ?: "couldn't open this"; adapter.notifyDataSetChanged() }
+        if (problem != null) {
+            card.setPadding(dp(12), dp(10), dp(12), dp(10))
+            val row = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addIcon(icon(if (problem.contains("expired")) R.drawable.ic_schedule else R.drawable.ic_lock, Palette.TEXT_MUTED, 20, 26), 26)
+            row.addView(label((Att.word(m) ?: "a file") + " · " + (if (problem.contains("expired")) "expired" else problem), 13f, Fonts.regular(this), Palette.TEXT_MUTED), lp(0, WRAP, 1f).margins(l = dp(8)))
+            card.addView(row, lp(dp(260), WRAP))
+            if (!problem.contains("expired") && !problem.contains("before this phone")) card.setOnClickListener { attErr.remove(a.id); adapter.notifyDataSetChanged() }
+            return card
+        }
+        val dl = Att.down[a.id]
+        when (a.kind) {
+            "video" -> {
+                val w = info?.meta?.optInt("w") ?: 0; val h = info?.meta?.optInt("h") ?: 0
+                val boxW = dp(240); val boxH = if (w > 0 && h > 0) (boxW * h / w).coerceIn(dp(120), dp(320)) else dp(135)
+                val frame = FrameLayout(this).apply { clipToOutline = true; background = rounded(Palette.BLACK, dp(12).toFloat()); isClickable = true
+                    setOnClickListener { VideoActivity.open(this@ChatActivity, a.id, attTitle(m)) }
+                    setOnLongClickListener { menu(m); true } }
+                info?.thumb?.let { frame.addView(ImageView(this).apply { setImageBitmap(it); scaleType = ImageView.ScaleType.CENTER_CROP }, flp(MATCH, MATCH)) }
+                frame.addView(FrameLayout(this).apply { background = oval(colorWithAlpha(Palette.BLACK, 160)); addView(icon(R.drawable.ic_play_arrow, Palette.WHITE, 30, 52), flp(MATCH, MATCH)) }, flp(dp(52), dp(52), Gravity.CENTER))
+                val tagText = listOfNotNull(info?.dur?.takeIf { it > 0 }?.let { Att.durText(it) }, Att.sizeText(a.size), dl?.let { "${(it * 100).toInt()}%" }).joinToString(" · ")
+                frame.addView(label(tagText, 11f, Fonts.bold(this)).apply { setPadding(dp(6), dp(2), dp(6), dp(2)); background = rounded(colorWithAlpha(Palette.BLACK, 170), dp(6).toFloat()) }, flp(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(6), dp(6)) })
+                frame.addView(icon(R.drawable.ic_lock, colorWithAlpha(Palette.WHITE, 200), 13, 16).apply { contentDescription = "locked to this chat" }, flp(dp(16), dp(16), Gravity.TOP or Gravity.START).apply { setMargins(dp(8), dp(8), 0, 0) })
+                card.addView(frame, lp(boxW, boxH))
+            }
+            "voice" -> {
+                card.setPadding(dp(8), dp(6), dp(12), dp(6))
+                val row = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+                val playing = Att.playing == a.id
+                row.addView(iconButton(if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow, if (playing) "pause" else "play", Palette.ON_ACCENT, 22, 38) {
+                    Att.toggleVoice(this, a.id) { err -> Errors.show(this, err, "couldn't play that") }
+                }.apply { background = pressable(oval(Palette.ACCENT)) }, lp(dp(38), dp(38)))
+                val col = vertical()
+                val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; progressDrawable?.setTint(Palette.ACCENT)
+                    progress = ((if (playing) Att.voicePosition() else dl ?: 0f) * 1000).toInt() }
+                col.addView(bar, lp(dp(150), dp(4)))
+                val dur = info?.dur ?: 0
+                col.addView(label("voice message" + (if (dur > 0) " · " + Att.durText(dur) else "") + (dl?.let { " · loading" } ?: ""), 11.5f, Fonts.regular(this), Palette.TEXT_MUTED), lp().margins(t = dp(4)))
+                row.addView(col, lp(WRAP, WRAP).margins(l = dp(10)))
+                card.addView(row, lp(WRAP, WRAP))
+            }
+            else -> {
+                card.setPadding(dp(10), dp(8), dp(8), dp(8)); card.isClickable = true; card.background = pressable(rounded(Palette.PANEL, dp(12).toFloat(), Palette.CARD_BORDER, dp(1)))
+                val row = horizontal().apply { gravity = Gravity.CENTER_VERTICAL }
+                row.addIcon(icon(R.drawable.ic_description, Palette.ACCENT, 26, 34), 34)
+                val col = vertical()
+                col.addView(label(info?.name ?: "file", 14f, Fonts.bold(this)).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.MIDDLE }, lp())
+                col.addView(label(Att.sizeText(info?.meta?.optLong("bytes") ?: a.size) + (dl?.let { " · ${(it * 100).toInt()}%" } ?: "") + " · locked to this chat", 11.5f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
+                row.addView(col, lp(dp(190), WRAP).margins(l = dp(8)))
+                row.addIcon(icon(R.drawable.ic_download, Palette.TEXT_DIM, 20, 28), 28)
+                card.addView(row, lp(WRAP, WRAP))
+                card.setOnClickListener { fileOptions(a) }
+            }
+        }
+        return card
+    }
+
+    private fun fileOptions(a: AttRef) {
+        dialog().setTitle(Att.known(a.id)?.name ?: "file").setItems(arrayOf("open on this phone", "save to phone")) { _, i ->
+            if (i == 0) Att.openWith(this, a.id) else Att.save(this, a.id)
+        }.show()
+    }
+
+    private fun openAtt(m: Msg) {
+        val a = m.att ?: return
+        when (a.kind) {
+            "video" -> VideoActivity.open(this, a.id, attTitle(m))
+            "voice" -> Att.toggleVoice(this, a.id) { err -> Errors.show(this, err, "couldn't play that") }
+            else -> fileOptions(a)
+        }
+    }
+
+    /** Every video, voice message and file sent in this chat. */
+    private fun mediaList() {
+        val box = vertical().apply { setPadding(dp(14), dp(6), dp(14), dp(14)) }
+        box.addView(label("videos and files", 18f, Fonts.bold(this)), lp().margins(b = dp(4)))
+        box.addView(label("locked to this chat. turnip keeps them for a while, then the oldest make room for new ones.", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp().margins(b = dp(10)))
+        val list = vertical(); box.addView(list, lp())
+        list.addView(label("loading...", 13f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
+        var d: android.app.Dialog? = null
+        d = Sheets.sheet(this, box)
+        Net.call("att_list", "conv" to convId) { r, err ->
+            list.removeAllViews()
+            if (r == null) { list.addView(label(Errors.title(Errors.kind(this, err), err ?: "couldn't load them"), 13f, Fonts.regular(this), Palette.TEXT_MUTED), lp()); return@call }
+            val msgs = r.getJSONArray("msgs").objects().map { Msg.from(it) }
+            if (msgs.isEmpty()) { list.addView(label("nothing sent here yet. tap + to send a video, voice message or file.", 13f, Fonts.regular(this), Palette.TEXT_DIM).apply { setPadding(dp(4), dp(14), dp(4), dp(14)) }, lp()); return@call }
+            for (m in msgs) {
+                val a = m.att ?: continue
+                val row = horizontal().apply { setPadding(dp(12), dp(10), dp(12), dp(10)); gravity = Gravity.CENTER_VERTICAL; background = pressable(rounded(Palette.FIELD, dp(12).toFloat())); isClickable = true }
+                row.addIcon(icon(when (a.kind) { "video" -> R.drawable.ic_videocam; "voice" -> R.drawable.ic_mic; else -> R.drawable.ic_description }, Palette.ACCENT, 22, 30), 30)
+                val col = vertical()
+                val name = label(when (a.kind) { "video" -> "video"; "voice" -> "voice message"; else -> Att.known(a.id)?.name ?: "file" }, 14f, Fonts.bold(this)).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.MIDDLE }
+                if (a.kind == "file" && Att.known(a.id) == null) Att.info(this, a.id) { i, _ -> if (i != null) name.text = i.name }
+                col.addView(name, lp())
+                col.addView(label(State.user(m.from).name + " · " + Time.ago(m.ts) + " · " + Att.sizeText(a.size), 11.5f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
+                row.addView(col, lp(0, WRAP, 1f).margins(l = dp(10)))
+                row.addIcon(iconButton(R.drawable.ic_download, "save to phone", Palette.TEXT_DIM, 20, 34) { Att.save(this, a.id) }, 34)
+                row.setOnClickListener { d?.dismiss(); openAtt(m) }
+                list.addView(row, lp().margins(b = dp(6)))
+            }
+            Motion.stagger(list)
+        }
+    }
+
+    private fun where(): String = if (dmWith != null) "DM with " + State.user(dmWith!!).name else "#" + (channel()?.name ?: "") + " in " + (server()?.name ?: "a server")
 
     private fun sheetRow(res: Int, text: String, color: Int = Palette.WHITE, f: () -> Unit): View = horizontal().apply {
         setPadding(dp(10), dp(12), dp(10), dp(12)); background = pressable(rounded(0, dp(12).toFloat())); isClickable = true
@@ -594,6 +859,14 @@ class ChatActivity : BaseActivity() {
         }
         box.addView(sheetRow(R.drawable.ic_reply, "reply") { go { replyTo = m; editing = null; replyText.text = "replying to ${State.user(m.from).name}: ${preview(m)}"; replyBar.gone(false); showKeyboard(input) } }, lp())
         box.addView(sheetRow(R.drawable.ic_forward, "forward") { go { forward(m) } }, lp())
+        m.att?.let { a ->
+            box.addView(sheetRow(R.drawable.ic_download, "save to phone") { go { Att.save(this, a.id) } }, lp())
+            if (a.kind == "file") box.addView(sheetRow(R.drawable.ic_description, "open on this phone") { go { Att.openWith(this, a.id) } }, lp())
+        }
+        val saved = Saved.has(this, m.id)
+        box.addView(sheetRow(if (saved) R.drawable.ic_bookmark_remove else R.drawable.ic_bookmark_add, if (saved) "remove from saved" else "save message") { go {
+            toast(if (Saved.toggle(this, convId, where(), m)) "saved. find it in your status menu under saved messages." else "removed from saved")
+        } }, lp())
         if (m.text.isNotEmpty()) box.addView(sheetRow(R.drawable.ic_content_copy, "copy text") { go { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("message", m.text)); toast("copied") } }, lp())
         if (canPin()) box.addView(sheetRow(R.drawable.ic_push_pin, if (m.pinned) "unpin" else "pin") { go { Net.call("msg_pin", "conv" to convId, "id" to m.id, "on" to !m.pinned) { _, err -> if (err != null) toast(err) else toast(if (m.pinned) "unpinned" else "pinned") } } }, lp())
         if (mine && m.text.isNotEmpty()) box.addView(sheetRow(R.drawable.ic_edit, "edit") { go { editing = m; replyTo = null; input.tag = "edit"; input.setText(m.text); input.setSelection(input.text.length); replyText.text = "editing your message"; replyBar.gone(false); showKeyboard(input) } }, lp())
@@ -614,13 +887,18 @@ class ChatActivity : BaseActivity() {
         for (s in State.servers.values) if (s.can("send_messages")) for (ch in s.channels) if (!ch.isVoice && (!ch.readonly || s.can("manage_channels"))) targets.add("${s.name} · #${ch.name}" to JSONObject().put("cid", ch.id))
         if (targets.isEmpty()) { toast("add a friend or join a server first"); return }
         dialog().setTitle("forward to").setItems(targets.map { it.first }.toTypedArray()) { _, i ->
+            if (m.att != null) {
+                val t = targets[i].second
+                val tConv = if (t.has("to")) Keys.dmConv(State.myName, t.getString("to")) else "ch:" + t.getString("cid")
+                Att.forward(this, m, tConv, t, targets[i].first); return@setItems
+            }
             val p = JSONObject(targets[i].second.toString()).put("nonce", Keys.nonce())
             if (m.text.isNotEmpty()) p.put("text", m.text)
             m.img?.let { p.put("img", it) }
             m.sticker?.let { p.put("sticker", it.id) }
             m.poll?.let { p.put("text", "poll: " + it.q + "\n" + it.opts.joinToString("\n") { o -> "• $o" }) }
             if (m.hasImg && m.img == null && m.text.isEmpty()) { toast("that picture hasn't loaded yet"); return@setItems }
-            Net.call(if (p.has("to")) "dm_send" else "ch_send", p) { _, err -> toast(err ?: "forwarded to ${targets[i].first}") }
+            Net.call(if (p.has("to")) "dm_send" else "ch_send", p) { _, err -> if (err != null) Errors.show(this, err, "couldn't forward that") else toast("forwarded to ${targets[i].first}") }
         }.show()
     }
 
@@ -727,6 +1005,7 @@ class ChatActivity : BaseActivity() {
                 } else col.addView(label("picture", 12f, Fonts.regular(this), Palette.TEXT_MUTED), lp())
             }
         }
+        m.att?.let { col.addView(attView(m, it), lp(WRAP, WRAP).margins(t = dp(4))) }
         m.poll?.let { col.addView(pollView(m, it), lp().margins(t = dp(4))) }
         if (prefs.showReactions && m.reacts.isNotEmpty()) col.addView(reactionsRow(m), lp().margins(t = dp(5)))
         if (m.pinned) col.addView(horizontal().apply {
@@ -745,6 +1024,7 @@ class ChatActivity : BaseActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_MIC) { if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) recordVoice() else toast("turnip needs the microphone to record voice messages"); return }
         if (requestCode != REQ_CALL && requestCode != REQ_VIDEO_CALL) return
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) { toast("turnip needs the microphone for calls"); return }
         dmWith?.let { u -> Rtc.startCall(this, u, requestCode == REQ_VIDEO_CALL)?.let { toast(it) } }
@@ -752,6 +1032,9 @@ class ChatActivity : BaseActivity() {
 
     companion object {
         private const val REQ_IMG = 11
+        private const val REQ_VIDEO = 12
+        private const val REQ_FILE = 13
+        private const val REQ_MIC = 14
         private const val REQ_CALL = 71
         private const val REQ_VIDEO_CALL = 72
         fun dmIntent(ctx: Context, u: String) = Intent(ctx, ChatActivity::class.java).putExtra("dm", u)

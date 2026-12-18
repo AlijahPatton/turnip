@@ -209,7 +209,6 @@ object Rtc {
         val wasLive = call == Call.LIVE
         closeAll()
         call = Call.NONE; other = null; room = null; startedAt = 0; lastEnd = reason
-        app?.let { if (wasLive || reason != "declined") Sounds.play(it, "call_end") }
         fire()
     }
 

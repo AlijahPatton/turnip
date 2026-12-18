@@ -37,10 +37,10 @@ export class Hub extends DurableObject {
       save: (k, getter) => { const v = getter(); if (v === undefined) storage.delete(k); else storage.put(k, v); },
       remove: (k) => { storage.delete(k); },
       get: (k) => storage.get(k),
-    }, { TURN_KEY_ID: env.TURN_KEY_ID, TURN_KEY_TOKEN: env.TURN_KEY_TOKEN });
+    }, { TURN_KEY_ID: env.TURN_KEY_ID, TURN_KEY_TOKEN: env.TURN_KEY_TOKEN, ATT_BUDGET_MB: env.ATT_BUDGET_MB });
     ctx.blockConcurrencyWhile(async () => {
       const all = [];
-      for (const prefix of ['user:', 'server:', 'conv:', 'meta:']) for (const e of await storage.list({ prefix })) all.push(e);
+      for (const prefix of ['user:', 'server:', 'conv:', 'meta:', 'att:']) for (const e of await storage.list({ prefix })) all.push(e);
       this.hub.load(all);
       // Connections that stayed open while the hub slept come back with what they had saved.
       for (const ws of ctx.getWebSockets()) {

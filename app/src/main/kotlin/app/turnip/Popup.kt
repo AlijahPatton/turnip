@@ -56,6 +56,9 @@ object Popup {
         show(a, kind, text, null, null, null)
     }
 
+    /** A banner with a bold first line, for errors and notices. */
+    fun titled(title: String, text: String, kind: Kind) { val a = current ?: return; show(a, kind, text, title, null, null) }
+
     /** A banner for a new message. [open] runs on tap. */
     fun message(title: String, text: String, from: User?, open: (BaseActivity) -> Unit) {
         val a = current ?: return

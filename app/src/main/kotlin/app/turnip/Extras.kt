@@ -119,9 +119,9 @@ Server owners and moderators set their own rules on top of these. The turnip own
     private val TOUR = listOf(
         Triple(R.drawable.ic_waving_hand, "welcome to turnip", "a place for your friends and your communities. here's a quick look around."),
         Triple(R.drawable.ic_add_reaction, "react and pin", "long-press any message to react, reply, forward, pin it or report it. tap a reaction to add yours."),
-        Triple(R.drawable.ic_poll, "polls", "tap + in a chat to send a picture or make a poll. people vote with one tap."),
+        Triple(R.drawable.ic_poll, "polls", "tap + in a chat to send a picture, a video, a voice message or a file, or make a poll."),
         Triple(R.drawable.ic_search, "find anything", "search a chat for words or for someone's messages, even old ones. the pin button shows what's pinned."),
-        Triple(R.drawable.ic_settings, "make it yours", "settings has themes, sounds, your profile and banner, quick reactions and lots more."),
+        Triple(R.drawable.ic_settings, "make it yours", "settings has themes, your profile and banner, quick reactions and lots more."),
     )
 
     /** Shows the tour once, the first time someone signs in on this phone. */

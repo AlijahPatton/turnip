@@ -7,7 +7,7 @@
 const crypto = require('node:crypto');
 const { Buffer } = require('node:buffer');
 
-const VERSION = '0.6.0';
+const VERSION = '0.7.0';
 // turnip's own sticker packs ship inside the app; ids look like "t:pack/name".
 const BUILTIN_STICKERS = new Set(require('./builtin-stickers.json'));
 const RTC_KINDS = ['ring', 'accept', 'decline', 'busy', 'end', 'offer', 'answer', 'ice', 'media'];
@@ -39,6 +39,14 @@ const THEMES = [['#F2C400', '#1A1A1A'], ['#A080C2', '#1B1426'], ['#8BB678', '#10
   ['#14B8A6', '#06201D'], ['#EC4899', '#250A18'], ['#F59E0B', '#24170A'], ['#9D74E0', '#F2C400'], ['#22C55E', '#0E1E14'], ['#FFFFFF', '#2B2B2B']];
 const REPORT_REASONS = ['spam', 'harassment', 'hate', 'nsfw', 'violence', 'self_harm', 'scam', 'impersonation', 'underage', 'other'];
 const PIN_CAP = 50;
+// Videos, voice messages and files. The phone locks each one before upload (AES-GCM, with the key
+// sealed for every device in the chat), so the server only ever stores unreadable pieces.
+const ATT_KINDS = ['video', 'voice', 'file'];
+const ATT_CHUNK = 384 * 1024;            // plain bytes in one piece; each locked piece is 16 bytes longer
+const ATT_MAX = 16 * 1024 * 1024;        // locked bytes in one attachment
+const ATT_DAILY = 200 * 1024 * 1024;     // what one person may upload in a day
+const ATT_KEYS = 400;                    // devices one attachment can be sealed for
+const B64_RE = /^[A-Za-z0-9+/_-]+={0,2}$/;
 const PATTERNS = ['stripes', 'dots', 'waves', 'grid', 'diagonal', 'stars', 'plain', 'aurora'];
 
 function createHub(store, env = {}) {
@@ -49,7 +57,9 @@ const sessions = new Map();  // sha256(token) -> username
 const sockets = new Map();   // username -> Set<conn>
 const voice = new Map();     // channel id -> Set<username>
 const limits = new Map();    // rate limit buckets: key -> {n, reset}
-const slow = new Map();      // `${cid}|${user}` -> last send time, for slow mode
+const slow = new Map();
+const atts = new Map();     // attachment id -> {id, by, conv, kind, size, n, got, done, ts, used}
+const ATT_BUDGET = (Number(env.ATT_BUDGET_MB) || 3000) * 1024 * 1024; // total stored, oldest go first      // `${cid}|${user}` -> last send time, for slow mode
 let meta = { announce: null, update: null, reports: [] };
 
 // ---------- helpers ----------
@@ -194,7 +204,25 @@ function addMessage(convId, msg) {
   if (arr.length > CONV_CAP) for (const old of arr.splice(0, arr.length - CONV_CAP)) dropImg(old);
   saveConv(convId); return msg;
 }
-function dropImg(m) { if (m && m.hasImg) store.remove('img:' + m.id); }
+function dropImg(m) { if (m && m.hasImg) store.remove('img:' + m.id); if (m && m.att) dropAtt(m.att.id); }
+function dropAtt(id) {
+  const a = atts.get(id); if (!a) return; atts.delete(id);
+  store.remove('att:' + id); store.remove('attk:' + id);
+  for (let i = 0; i < a.n; i++) store.remove('attc:' + id + ':' + i);
+}
+function saveAtt(a) { store.save('att:' + a.id, () => atts.get(a.id)); }
+// Uploads that never finished or were never sent go after an hour. When storage is nearly full the oldest go first.
+function tidyAtts(room) {
+  const t = now();
+  for (const a of [...atts.values()]) if ((!a.done || !a.used) && t - a.ts > 3600000) dropAtt(a.id);
+  let total = 0; for (const a of atts.values()) total += a.size;
+  if (total + room <= ATT_BUDGET) return true;
+  for (const a of [...atts.values()].filter(x => x.used).sort((x, y) => x.ts - y.ts)) {
+    dropAtt(a.id); total -= a.size; if (total + room <= ATT_BUDGET) return true;
+  }
+  return false;
+}
+function b64len(n) { return Math.ceil(n / 3) * 4; }
 function dropConv(id) { for (const m of convs.get(id) || []) dropImg(m); convs.delete(id); store.remove('conv:' + id); }
 async function withImg(m) {
   if (!m.hasImg) return m;
@@ -208,7 +236,7 @@ function stickerFor(name, id) {
   return null;
 }
 function filtered(s, text) { const low = text.toLowerCase(); return (s.filter || []).some(w => w && low.includes(w)); }
-function makeMsg(from, p, s) {
+function makeMsg(from, p, s, conv) {
   let text = clip(p.text, MAX_TEXT).trim();
   const img = typeof p.img === 'string' && p.img.length <= MAX_IMG ? p.img : null;
   if (p.img && !img) fail('that picture is too big');
@@ -227,9 +255,15 @@ function makeMsg(from, p, s) {
     poll = { q, opts, multi: !!p.poll.multi, ends: now() + hours * 3600000, votes: {} };
     if (s && filtered(s, q + ' ' + opts.join(' '))) fail('that poll has a word this server blocks');
   }
-  if (!text && !img && !sticker && !poll) fail('empty message');
+  let att = null;
+  if (p.att) {
+    const a = atts.get(str(p.att, 20));
+    if (!a || a.by !== from || !a.done || a.used || a.conv !== conv) fail('that upload isn\'t ready, send it again');
+    att = a;
+  }
+  if (!text && !img && !sticker && !poll && !att) fail('empty message');
   if (s) {
-    if (img && !can(s, from, 'attach_files')) fail('you can\'t send pictures here');
+    if ((img || att) && !can(s, from, 'attach_files')) fail('you can\'t send files here');
     if (/@(everyone|here)\b/i.test(text) && !can(s, from, 'mention_everyone')) text = text.replace(/@(everyone|here)\b/gi, '@\u200b$1');
     if (filtered(s, text)) fail('that message has a word this server blocks');
   }
@@ -237,6 +271,7 @@ function makeMsg(from, p, s) {
   if (img) m.img = img;
   if (sticker) m.sticker = sticker;
   if (poll) m.poll = poll;
+  if (att) { att.used = m.id; saveAtt(att); m.att = { id: att.id, kind: att.kind, size: att.size }; }
   if (p.replyTo) m.replyTo = str(p.replyTo, 20);
   if (p.nonce) m.nonce = str(p.nonce, 40);
   return m;
@@ -500,7 +535,7 @@ H.dm_send = authed((c, p, u) => {
   msgLimit(u);
   const to = str(p.to, 40); const o = users.get(to); if (!o || o.suspended || to === u.u) fail('no such user');
   dmCheck(u, o, 'message');
-  const m = addMessage(dmId(u.u, to), makeMsg(u.u, p, null));
+  const m = addMessage(dmId(u.u, to), makeMsg(u.u, p, null, dmId(u.u, to)));
   emit(u.u, { ev: 'dm', with: to, msg: m }); emit(to, { ev: 'dm', with: u.u, msg: m });
   if (to === BOT) botReply(u.u, m.text);
   return { msg: m };
@@ -612,6 +647,102 @@ H.poll_end = authed((c, p, u) => {
   emitMany(convMembers(id, s), { ev: 'msg_poll', conv: id, id: m.id, poll: m.poll }); return { poll: m.poll };
 });
 
+// ---------- videos, voice messages and files ----------
+// Each phone makes its own key pair and shares only the public half. The server never sees a private key
+// or an unlocked file: it stores locked pieces and hands each device only the sealed key meant for it.
+H.device_key = authed((c, p, u) => {
+  const pubKey = str(p.pub, 200);
+  if (!B64_RE.test(pubKey) || pubKey.length < 80) fail('bad key');
+  const id = sha('dk|' + pubKey).slice(0, 12);
+  u.dkeys = [...(u.dkeys || []).filter(k => k.id !== id), { id, pub: pubKey, ts: now() }].slice(-5); saveUser(u);
+  return { id };
+});
+function chatDevices(id, s) {
+  const out = [];
+  for (const n of convMembers(id, s)) { const x = users.get(n); if (x && n !== BOT) for (const k of x.dkeys || []) out.push({ u: n, id: k.id, pub: k.pub }); }
+  return out;
+}
+H.chat_keys = authed((c, p) => {
+  const { id, s } = findConvFor(c, str(p.conv, 80)); const keys = chatDevices(id, s);
+  if (keys.length > ATT_KEYS) fail('videos and files work in chats with up to about 200 people for now');
+  return { keys };
+});
+function attConvCheck(c, u, conv) {
+  const { id, s } = findConvFor(c, conv);
+  if (s) {
+    const ch = s.channels.find(x => 'ch:' + x.id === id);
+    if (!ch || ch.type === 'voice' || !can(s, u.u, 'send_messages') || !can(s, u.u, 'attach_files') || timedOut(s, u.u)) fail('you can\'t send files here');
+  } else {
+    const other = id.slice(3).split('|').find(x => x !== u.u); const o = users.get(other);
+    if (!o || o.suspended) fail('no such user'); dmCheck(u, o, 'message');
+  }
+  return { id, s };
+}
+H.att_begin = authed((c, p, u) => {
+  limit('user:' + u.u + ':att', 30, 3600000, 'you\'ve sent a lot of files, wait a bit');
+  const { id, s } = attConvCheck(c, u, str(p.conv, 80));
+  const kind = str(p.kind, 10); if (!ATT_KINDS.includes(kind)) fail('bad file');
+  const size = Math.floor(Number(p.size)), n = Math.floor(Number(p.n));
+  if (!(size > 0) || size > ATT_MAX) fail('that\'s too big, the limit is 16 MB');
+  if (!(n >= 1) || n !== Math.ceil(size / (ATT_CHUNK + 16))) fail('bad file');
+  const eph = str(p.eph, 200), metaBox = str(p.meta, 60000);
+  if (!B64_RE.test(eph) || !B64_RE.test(metaBox)) fail('bad file');
+  const allowed = new Set(chatDevices(id, s).map(k => k.id));
+  const keys = {};
+  if (!p.keys || typeof p.keys !== 'object' || Array.isArray(p.keys)) fail('bad file');
+  for (const [kid, w] of Object.entries(p.keys)) {
+    if (Object.keys(keys).length >= ATT_KEYS) break;
+    if (allowed.has(kid) && typeof w === 'string' && w.length <= 120 && B64_RE.test(w)) keys[kid] = w;
+  }
+  if (!Object.keys(keys).length) fail('nobody in this chat can open files yet, update turnip');
+  const day = Math.floor(now() / DAY);
+  if (!u.attDay || u.attDay.d !== day) u.attDay = { d: day, b: 0 };
+  if (u.attDay.b + size > ATT_DAILY) fail('you\'ve sent 200 MB of files today, try again tomorrow');
+  if (!tidyAtts(size)) fail('turnip\'s storage is full right now, try again later');
+  u.attDay.b += size; saveUser(u);
+  const a = { id: rid(), by: u.u, conv: id, kind, size, n, got: '0'.repeat(n), recv: 0, done: false, ts: now(), used: null };
+  atts.set(a.id, a); saveAtt(a);
+  store.save('attk:' + a.id, () => ({ eph, keys, meta: metaBox }));
+  return { id: a.id, chunk: ATT_CHUNK };
+});
+H.att_chunk = authed((c, p, u) => {
+  const a = atts.get(str(p.id, 20)); if (!a || a.by !== u.u || a.done) fail('that upload is gone, send it again');
+  const i = Math.floor(Number(p.i)); if (!(i >= 0 && i < a.n)) fail('bad piece');
+  const data = typeof p.data === 'string' ? p.data : '';
+  if (!data || data.length > b64len(ATT_CHUNK + 16) || !B64_RE.test(data)) fail('bad piece');
+  const bytes = Buffer.from(data, 'base64').length;
+  if (bytes < 17 || bytes > ATT_CHUNK + 16 || (i < a.n - 1 && bytes !== ATT_CHUNK + 16)) fail('bad piece');
+  if (a.got[i] !== '1') a.recv += bytes;
+  a.got = a.got.slice(0, i) + '1' + a.got.slice(i + 1);
+  store.save('attc:' + a.id + ':' + i, () => data); saveAtt(a);
+  return { got: i };
+});
+H.att_end = authed((c, p, u) => {
+  const a = atts.get(str(p.id, 20)); if (!a || a.by !== u.u) fail('that upload is gone, send it again');
+  if (a.got.includes('0')) fail('some of the file is missing, send it again');
+  if (a.recv !== a.size) fail('the file didn\'t arrive right, send it again');
+  a.done = true; saveAtt(a); return { id: a.id };
+});
+function attFor(c, idIn) {
+  const a = atts.get(str(idIn, 20)); if (!a || !a.done) fail('this has expired');
+  findConvFor(c, a.conv); // only people in that chat can fetch it
+  return a;
+}
+H.att_info = authed(async (c, p, u) => {
+  const a = attFor(c, p.id); const k = await store.get('attk:' + a.id).catch(() => null); if (!k) fail('this has expired');
+  const mine = {}; for (const d of u.dkeys || []) if (has(k.keys, d.id)) mine[d.id] = k.keys[d.id];
+  return { id: a.id, kind: a.kind, size: a.size, n: a.n, eph: k.eph, keys: mine, meta: k.meta };
+});
+H.att_list = authed((c, p) => {
+  const { id } = findConvFor(c, str(p.conv, 80));
+  return { msgs: (convs.get(id) || []).filter(m => m.att && atts.has(m.att.id)).slice(-100).reverse().map(m => { const o = { ...m }; delete o.hasImg; return o; }) };
+});
+H.att_get = authed(async (c, p) => {
+  const a = attFor(c, p.id); const i = Math.floor(Number(p.i)); if (!(i >= 0 && i < a.n)) fail('bad piece');
+  const data = await store.get('attc:' + a.id + ':' + i).catch(() => null); if (typeof data !== 'string') fail('this has expired');
+  return { i, data };
+});
+
 // reports go to the turnip owner, who can act on them from the owner page
 H.report = authed((c, p, u) => {
   limit('user:' + u.u + ':report', 12, 3600000, 'you\'ve sent a lot of reports, wait a bit');
@@ -621,7 +752,7 @@ H.report = authed((c, p, u) => {
   if (kind === 'msg') {
     const { id, s, m } = msgFor(c, p); if (m.from === u.u) fail('you can\'t report your own message');
     target = { conv: id, id: m.id, sid: s ? s.id : null };
-    snap = { from: m.from, text: clip(m.text || '', 600), ts: m.ts, sticker: m.sticker ? m.sticker.name : null, img: !!(m.img || m.hasImg), poll: m.poll ? m.poll.q : null, server: s ? s.name : null };
+    snap = { from: m.from, text: clip(m.text || '', 600), ts: m.ts, sticker: m.sticker ? m.sticker.name : null, img: !!(m.img || m.hasImg), att: m.att ? m.att.kind : null, poll: m.poll ? m.poll.q : null, server: s ? s.name : null };
   } else if (kind === 'user') {
     const n = str(p.u, 40).toLowerCase(); const x = users.get(n); if (!x || n === u.u || n === BOT) fail('you can\'t report that account');
     target = { u: n }; snap = { name: x.name, bio: clip(x.bio || '', 200), pronouns: x.pronouns || '' };
@@ -915,7 +1046,7 @@ H.ch_send = authed((c, p, u) => {
     if (wait > 0) fail('slow mode is on, wait ' + Math.ceil(wait / 1000) + 's');
     slow.set(k, now()); if (slow.size > 20000) slow.clear();
   }
-  const m = addMessage('ch:' + ch.id, makeMsg(u.u, p, s));
+  const m = addMessage('ch:' + ch.id, makeMsg(u.u, p, s, 'ch:' + ch.id));
   emitMany(s.members, { ev: 'ch_msg', sid: s.id, cid: ch.id, msg: m }); return { msg: m };
 });
 H.ch_history = authed((c, p) => {
@@ -1076,6 +1207,7 @@ function load(entries) {
       servers.set(v.id, v);
     }
     else if (k.startsWith('conv:')) convs.set(k.slice(5), v);
+    else if (k.startsWith('att:')) { if (v && v.id) atts.set(v.id, v); }
     else if (k === 'meta:main') meta = { announce: null, update: null, reports: [], ...v };
   }
   ensureBot();
@@ -1101,12 +1233,18 @@ function restore(c) {
 }
 async function message(c, data, isBinary) {
   if (isBinary) { relayAudio(c, data); return; }
-  const t = now(); c.bucket = Math.min(40, c.bucket + (t - c.last) / 250); c.last = t;
-  if (c.bucket < 1) { send(c, { ev: 'slow_down' }); return; } c.bucket -= 1;
   const size = typeof data === 'string' ? data.length : data.byteLength;
   if (size > MAX_FRAME) { send(c, { ev: 'slow_down' }); return; }
   let msg; try { msg = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)); } catch (_) { return; }
   if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
+  // too many requests at once: say so, and answer the request so the app isn't left waiting
+  const t = now(); c.bucket = Math.min(40, c.bucket + (t - c.last) / 250); c.last = t;
+  if (c.bucket < 1) {
+    send(c, { ev: 'slow_down' });
+    if (typeof msg.id === 'number' || typeof msg.id === 'string') send(c, { re: msg.id, ok: false, err: 'too many requests, slow down a little' });
+    return;
+  }
+  c.bucket -= 1;
   const name = typeof msg.t === 'string' ? msg.t : '';
   // signed-out sockets get a limited number of requests and a limited time, then they're closed
   if (!c.user) {

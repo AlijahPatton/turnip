@@ -152,7 +152,8 @@ class OwnerActivity : BaseActivity() {
         p.addView(label(what, 12.5f, Fonts.regular(this), Palette.TEXT_DIM), lp().margins(t = dp(4)))
         val body = when (kind) {
             "msg" -> listOfNotNull(snap.optString("text").takeIf { it.isNotEmpty() }, snap.optString("sticker").takeIf { it.isNotEmpty() && it != "null" }?.let { "sticker: $it" },
-                snap.optString("poll").takeIf { it.isNotEmpty() && it != "null" }?.let { "poll: $it" }, if (snap.optBoolean("img")) "(has a picture)" else null).joinToString("\n")
+                snap.optString("poll").takeIf { it.isNotEmpty() && it != "null" }?.let { "poll: $it" }, if (snap.optBoolean("img")) "(has a picture)" else null,
+                    snap.optString("att").takeIf { it.isNotEmpty() && it != "null" }?.let { "(has a $it. it's locked, so only the people in that chat can open it)" }).joinToString("\n")
             "user" -> snap.optString("bio")
             else -> snap.optString("desc")
         }

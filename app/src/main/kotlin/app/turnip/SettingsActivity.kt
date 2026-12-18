@@ -38,7 +38,6 @@ class SettingsActivity : BaseActivity() {
         "privacy" to Triple(R.drawable.ic_shield, "privacy & safety", "status, friend requests, messages, blocked"),
         "voice" to Triple(R.drawable.ic_headphones, "voice", "mic, speaker, noise and echo"),
         "calls" to Triple(R.drawable.ic_videocam, "calls and video", "who can call you, camera, video quality"),
-        "sounds" to Triple(R.drawable.ic_music_note, "sounds", "sound pack, volume, ringing"),
         "advanced" to Triple(R.drawable.ic_code, "advanced", "developer mode, saved pictures"),
         "connection" to Triple(R.drawable.ic_dns, "connection", "status and reconnect"),
         "about" to Triple(R.drawable.ic_info, "about", "version, licenses, terms"),
@@ -56,7 +55,6 @@ class SettingsActivity : BaseActivity() {
             "privacy" -> privacy()
             "voice" -> voice()
             "calls" -> calls()
-            "sounds" -> sounds()
             "connection" -> connection()
             "advanced" -> advanced()
             "about" -> about()
@@ -333,6 +331,7 @@ class SettingsActivity : BaseActivity() {
         c.toggle(R.drawable.ic_call, "let friends call me", "when off, or when you're on do not disturb, calls show you as busy", "allow_calls", true)
         c.toggle(R.drawable.ic_videocam_off, "start video calls with camera off", null, "call_camera_off", false)
         c.toggle(R.drawable.ic_cameraswitch, "use the front camera first", null, "front_camera", true)
+        c.toggle(R.drawable.ic_call, "ring for calls", "incoming calls ring with your phone's ringtone while turnip is open", "sound_calls", true)
         c.toggle(R.drawable.ic_picture_in_picture, "small call window", "keeps a video call or voice chat in a little window when you leave turnip (Android 8 and newer)", "pip", true)
         header("screen sharing")
         val sh = card()
@@ -348,25 +347,6 @@ class SettingsActivity : BaseActivity() {
         h.item(R.drawable.ic_dns, if (Rtc.relay) "call relay: on" else "call relay: not set up",
             if (Rtc.relay) "calls go through a relay when a network blocks direct connections." else "calls connect phone to phone. a few strict networks (some schools and offices) may block them.")
         body.addView(label("video and screen sharing go straight between phones, so they don't use the server's limits. calls work while turnip is open.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(10)))
-    }
-
-    private fun sounds() {
-        header("sound pack")
-        val p = card()
-        p.choice(R.drawable.ic_music_note, "sound pack", "sound_pack", "turnip", Sounds.PACKS) { Sounds.preload(this); Sounds.play(this, "message") }
-        val row = horizontal().apply { setPadding(dp(12), dp(4), dp(12), dp(12)) }
-        for (n in listOf("message", "mention", "sent", "join", "popup")) row.addView(label(n, 12.5f, Fonts.bold(this), Palette.TEXT_DIM).apply {
-            setPadding(dp(10), dp(7), dp(10), dp(7)); background = pressable(rounded(Palette.CHIP, dp(14).toFloat())); isClickable = true
-            setOnClickListener { Sounds.play(this@SettingsActivity, n) }
-        }, lp(WRAP, WRAP).margins(r = dp(6)))
-        p.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }, lp())
-        p.choice(R.drawable.ic_volume_up, "volume", "sound_volume", "normal", listOf("soft" to "soft", "normal" to "normal", "loud" to "loud")) { Sounds.play(this, "message") }
-        header("play a sound when")
-        val w = card()
-        w.toggle(R.drawable.ic_send, "i send a message", null, "sound_sent", true)
-        w.toggle(R.drawable.ic_headphones, "people join or leave my voice chat", null, "sound_voice", true)
-        w.toggle(R.drawable.ic_call, "a call rings", null, "sound_calls", true)
-        body.addView(label("message sounds play while turnip is open. phone notifications use your phone's notification sound.", 12f, Fonts.regular(this), Palette.TEXT_MUTED).apply { setLineSpacing(0f, 1.2f) }, lp().margins(l = dp(4), t = dp(10)))
     }
 
     private fun connection() {
@@ -427,7 +407,6 @@ class SettingsActivity : BaseActivity() {
                 "emoji-datasource (emoji names and order): MIT License, Cal Henderson.\n\n" +
                 "WebRTC (calls, video and screen sharing): BSD 3-Clause License, the WebRTC project authors.\n\n" +
                 "stream-webrtc-android: Apache License 2.0, Stream.io.\n\n" +
-                "turnip's sound packs were made for turnip.\n\n" +
                 "the full license texts come with the app and are in the licenses folder of the source code."
             ).setPositiveButton("ok", null).show()
         }

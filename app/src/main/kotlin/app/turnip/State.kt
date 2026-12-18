@@ -45,7 +45,7 @@ object State {
 
     fun clear() {
         me = null; users.clear(); rel.clear(); dmLast.clear(); servers.clear(); convs.clear(); typing.clear(); unread.clear()
-        openConv = null; synced = false; blocked = emptyList()
+        openConv = null; synced = false; blocked = emptyList(); Vault.forget(); Att.stopVoice()
     }
 
     fun applyMe(o: JSONObject) {
@@ -160,13 +160,7 @@ object State {
             "server_removed" -> { servers.remove(e.getString("id")); fire("servers") }
             "voice" -> {
                 val sid = e.getString("sid"); val cid = e.getString("cid"); val list = e.getJSONArray("users").strings()
-                val before = servers[sid]?.voice?.get(cid) ?: emptyList()
                 servers[sid]?.let { s -> servers[sid] = s.copy(voice = s.voice + (cid to list)) }
-                if (Voice.active && Voice.channelId == cid && Prefs.get(app).soundVoice) {
-                    val me = myName
-                    if (list.any { it != me && it !in before }) Sounds.play(app, "join")
-                    else if (before.any { it != me && it !in list }) Sounds.play(app, "leave")
-                }
                 if (Rtc.videoRoom(cid)) Rtc.prune(list)
                 fire("voice"); fire("servers")
             }

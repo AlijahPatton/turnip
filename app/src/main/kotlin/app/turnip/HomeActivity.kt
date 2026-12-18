@@ -231,7 +231,7 @@ class HomeActivity : BaseActivity() {
         if (u.bot) nameLine.addView(label("BOT", 10f, Fonts.monoBold(this), Palette.ON_ACCENT).apply { setPadding(dp(5), dp(2), dp(5), dp(2)); background = rounded(Palette.ACCENT, dp(4).toFloat()) }, lp(WRAP, WRAP).margins(l = dp(6)))
         texts.addView(nameLine, lp())
         val sub = when {
-            last != null -> (if (last.from == State.myName) "you: " else "") + (last.text.ifBlank { if (last.hasImg) "a picture" else "" }) + " • " + Time.ago(last.ts)
+            last != null -> (if (last.from == State.myName) "you: " else "") + (last.text.ifBlank { Att.word(last) ?: if (last.hasImg) "a picture" else "" }) + " • " + Time.ago(last.ts)
             else -> statusWord(u.status)
         }
         texts.addView(label(sub, 13f, if (unread > 0) Fonts.bold(this) else Fonts.regular(this), if (unread > 0) Palette.WHITE else Palette.TEXT_DIM).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END }, lp().margins(t = dp(2)))

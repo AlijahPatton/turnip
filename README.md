@@ -20,7 +20,6 @@ A native Android app written in Kotlin (no WebView, no HTML), built from the tur
 - **In calls:** a small window when you leave the app, your phone's sound shared with your screen, a volume slider for each person, push to talk, noise suppression.
 - Calls go phone to phone with WebRTC, so the server only sets them up and never sees the video.
 - **Emoji and stickers:** every emoji shown as Twemoji, the same on every phone (even while typing), and six moving sticker packs built in.
-- **Sounds:** four sound packs made for turnip.
 - **Photo editor:** crop, rotate, filters, adjustments, drawing, text and stickers before sending or setting a picture.
 - **Settings:** account, appearance (color mode, 8 themes, animated backgrounds, text size, compact mode, avatar shape, reduce motion), chat, notifications, privacy, voice, connection, about.
 - **Color mode:** on gives the purple-and-green look and the color app icon; off gives the black-and-white look and the white turnip icon.
@@ -29,7 +28,7 @@ Fonts: Atkinson Hyperlegible, JetBrains Mono and Fira Code (logo), under the SIL
 Icons: Material Symbols Rounded, under the Apache License 2.0.
 Emoji: Twemoji, CC-BY 4.0 (Twitter, Inc. and contributors, jdecked/twemoji). Sticker art: Fluent Emoji by Microsoft, MIT License. Emoji names: emoji-datasource, MIT License.
 Calls: WebRTC (BSD 3-Clause) through stream-webrtc-android (Apache License 2.0). See `licenses/`.
-`tools/build_art.py`, `tools/twemoji/` and `tools/make_sounds.py` rebuild the emoji, sticker and sound files.
+`tools/build_art.py` and `tools/twemoji/` rebuild the emoji and sticker files.
 
 ## The server
 

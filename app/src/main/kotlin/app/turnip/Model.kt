@@ -46,6 +46,9 @@ data class User(
 
 data class Sticker(val id: String, val name: String)
 
+/** Points at a locked attachment on the server: what kind it is and how big the locked file is. */
+data class AttRef(val id: String, val kind: String, val size: Long)
+
 data class Msg(
     val id: String,
     val from: String,
@@ -63,6 +66,8 @@ data class Msg(
     val reacts: Map<String, List<String>> = emptyMap(),
     val pinned: Boolean = false,
     val poll: Poll? = null,
+    /** a locked video, voice message or file */
+    val att: AttRef? = null,
 ) {
     companion object {
         fun from(o: JSONObject): Msg {
@@ -72,6 +77,7 @@ data class Msg(
                 img as? String, img != null && img != JSONObject.NULL, o.optLong("edited", 0), o.str("replyTo"), o.str("nonce"),
                 o.optBoolean("sys", false), false, o.optJSONObject("sticker")?.let { Sticker(it.getString("id"), it.optString("name")) },
                 reactsFrom(o.optJSONObject("reacts")), o.optJSONObject("pinned") != null, o.optJSONObject("poll")?.let { Poll.from(it) },
+                o.optJSONObject("att")?.let { AttRef(it.optString("id"), it.optString("kind"), it.optLong("size")) },
             )
         }
         fun reactsFrom(o: JSONObject?): Map<String, List<String>> {

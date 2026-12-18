@@ -25,7 +25,14 @@ object Sheets {
     fun sheet(a: BaseActivity, content: View): Dialog {
         val d = Dialog(a)
         d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
-        val scroll = ScrollView(a).apply { addView(content); isVerticalScrollBarEnabled = false }
+        // Every pop-up gets the same panel. Sheets that draw their own (a profile's colors, status, members) keep theirs.
+        val body: View = if (content.background != null) content else a.vertical().apply {
+            background = rounded(Palette.PANEL, a.dp(22).toFloat())
+            setPadding(a.dp(4), a.dp(10), a.dp(4), a.dp(12))
+            addView(handle(a), lp(a.dp(40), a.dp(5)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = a.dp(6) })
+            addView(content, lp())
+        }
+        val scroll = ScrollView(a).apply { addView(body); isVerticalScrollBarEnabled = false }
         d.setContentView(scroll)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(0))
@@ -197,6 +204,7 @@ object Sheets {
         }
         row(R.drawable.ic_person, "view my profile") { profile(a, State.myName) }
         row(R.drawable.ic_brush, "customize my profile") { a.startActivity(Intent(a, EditProfileActivity::class.java)) }
+        row(R.drawable.ic_bookmark, "saved messages") { Saved.sheet(a) }
         if (State.me?.isOwner == true) row(R.drawable.ic_crown, "turnip owner tools") { a.startActivity(Intent(a, OwnerActivity::class.java)) }
         row(R.drawable.ic_settings, "settings") { a.startActivity(Intent(a, SettingsActivity::class.java)) }
         d = sheet(a, box)

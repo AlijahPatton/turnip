@@ -212,6 +212,27 @@ function stop(p) {
     await a.call('set_status', { status: 'invisible' });
     const pz = await b.next(e => e.ev === 'presence' && e.u === 'alice' && e.status === 'offline'); step('invisible shows offline');
 
+    // videos and files: locked pieces only, fetched only by people in the chat
+    await sleep(2500);
+    const pk = n => Buffer.alloc(91, n).toString('base64');
+    const dka = await a.call('device_key', { pub: pk(1) }), dkb = await b.call('device_key', { pub: pk(2) });
+    const ck = await a.call('chat_keys', { conv: 'dm:alice|bob' }); assert.strictEqual(ck.keys.length, 2); step('chat device keys listed');
+    const big = require('crypto').randomBytes(384 * 1024 + 16), tail = require('crypto').randomBytes(50);
+    const keys = { [dka.id]: 'c2VhbGVk', [dkb.id]: 'Ym9ic2tleQ', nobody: 'eA' };
+    await assert.rejects(a.call('att_begin', { conv: 'dm:alice|bob', kind: 'video', size: 17 * 1024 * 1024, n: 44, eph: 'ZXBo', meta: 'bWV0YQ', keys }), /too big/);
+    const at = await a.call('att_begin', { conv: 'dm:alice|bob', kind: 'video', size: big.length + tail.length, n: 2, eph: 'ZXBo', meta: 'bWV0YQ', keys });
+    await assert.rejects(a.call('att_end', { id: at.id }), /missing/);
+    await assert.rejects(a.call('dm_send', { to: 'bob', att: at.id }), /isn't ready/);
+    await a.call('att_chunk', { id: at.id, i: 0, data: big.toString('base64') });
+    await a.call('att_chunk', { id: at.id, i: 1, data: tail.toString('base64') });
+    await a.call('att_end', { id: at.id }); step('upload in locked pieces');
+    const cz = client(); await cz.open(); await cz.call('signup', { username: 'zed', key: key() });
+    await assert.rejects(cz.call('att_info', { id: at.id }), /not yours/); cz.ws.close(); step('people outside the chat can\'t fetch it');
+    const vm = await a.call('dm_send', { to: 'bob', att: at.id, text: 'look' }); assert.strictEqual(vm.msg.att.kind, 'video');
+    await assert.rejects(a.call('dm_send', { to: 'bob', att: at.id }), /isn't ready/); step('upload used by one message only');
+    const inf = await b.call('att_info', { id: at.id }); assert.deepStrictEqual(Object.keys(inf.keys), [dkb.id]); assert.strictEqual(inf.n, 2);
+    const g0 = await b.call('att_get', { id: at.id, i: 0 }); assert.strictEqual(g0.data, big.toString('base64')); step('each device gets only its own sealed key');
+    globalThis.videoId = at.id;
     // login, lockout, recovery
     const c = client(); await c.open();
     await assert.rejects(c.call('login', { username: 'alice', key: 'wrong-key-wrong-key-wrong' }), /match/);
@@ -228,8 +249,9 @@ function stop(p) {
     const srv2 = await start();
     const e = client(); await e.open();
     const r2 = await e.call('resume', { token: rc.token }); assert.strictEqual(r2.me.u, 'alice');
-    const sy = await e.call('sync'); assert.strictEqual(sy.servers.length, 1); assert(sy.dms.some(x => x.with === 'bob' && x.last.img === true)); step('data kept across a restart');
-    const h3 = await e.call('dm_history', { with: 'bob' }); assert.strictEqual(h3.msgs[1].img, 'aGVsbG8gdHVybmlw'); step('picture kept across a restart');
+    const sy = await e.call('sync'); assert.strictEqual(sy.servers.length, 1); assert(sy.dms.some(x => x.with === 'bob' && x.last.att && x.last.att.kind === 'video')); step('data kept across a restart');
+    const h3 = await e.call('dm_history', { with: 'bob' }); assert(h3.msgs.some(m => m.img === 'aGVsbG8gdHVybmlw')); step('picture kept across a restart');
+    const g1 = await e.call('att_get', { id: globalThis.videoId, i: 1 }); assert.strictEqual(Buffer.from(g1.data, 'base64').length, 50); step('video kept across a restart');
     e.ws.close(); await stop(srv2);
     console.log(`all ${ok} checks passed`); process.exit(0);
   } catch (err) { console.error('FAILED:', err); try { process.env.WRANGLER ? process.kill(-srv.pid) : srv.kill(); } catch (_) {} process.exit(1); }
